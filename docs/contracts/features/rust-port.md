@@ -11,11 +11,11 @@
 
 ## Интерфейсы и ограничения
 
-- Workspace: папка = роль; имя папки = имя крейта. `core/{session-core,api}`, `adapters/{pi,claude-code}`, `daemon`, `client`, `llm-sessiond` (бинарник, composition root), `test-support` (`publish = false`, фейки). ID харнессов в API (`pi`, `claude-code`) совпадают с именами крейтов.
+- Workspace по общепринятой практике: `crates/` и `adapters/`, имя папки = имя крейта, префикс проекта как в aish. `crates/llm-sessiond-core`, `crates/llm-sessiond-api`, `adapters/llm-sessiond-pi`, `adapters/llm-sessiond-claude-code`, `crates/llm-sessiond-daemon`, `crates/llm-sessiond-client`, `crates/llm-sessiond` (бинарник, composition root), `crates/llm-sessiond-test-support` (`publish = false`: общие фикстуры, фейки-бинарники и запускающие их process-level тесты — `CARGO_BIN_EXE_*` виден только внутри крейта с бинарником). In-process тесты — в `tests/` своего крейта. ID харнессов в API (`pi`, `claude-code`) не меняются.
 - Зависимости: `serde_json`; `libc` (SIGTERM своему child, `cfg(unix)`; на Windows `Child::kill()`); `signal-hook` (только бинарник). HTTP/1.1 + SSE — на `std::net`: без фреймворков, async-рантайма и TLS.
 - Rust 1.100, edition 2024, `rust-toolchain.toml`. Локальный цикл — docker, `dev.sh`/`check.sh` как в aish.
 - Windows: код компилируется (`cargo check --workspace --all-targets` в CI); тесты, smoke и сертификация — не в этой фиче.
-- Допустимые отличия: порядок ключей JSON в ответах; форма bare 400/408 от HTTP-парсера.
+- Допустимые отличия: порядок ключей и форматирование чисел JSON в ответах (семантически равные значения); форма bare 400/408 от HTTP-парсера.
 
 ## Сценарии
 
