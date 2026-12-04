@@ -1,0 +1,6 @@
+//! Pi text harness: a trusted Native Pi 1.5 RPC child per session, owned by one `HarnessPort`.
+//!
+//! [process] launches and stops the child, [wire] frames and correlates its JSONL RPC,
+//! [interaction_events] and [questions] whitelist what becomes display, and [harness] binds them
+//! into the port. Pi owns the history, settings and agent loop; nothing here mirrors them.
+
