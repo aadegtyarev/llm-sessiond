@@ -4,7 +4,7 @@
 
 ## Отправка
 
-Подпишитесь на [events](events.md), выполните start. В running без stop отправляйте объект через POST `/sessions/:sessionId/command` или CLI `command ID < request.json`. Wrapper нет; CLI передаёт **исходную stdin строку**, не пересериализует JSON.
+Подпишитесь на [events](events.md), выполните start. В running без stop отправляйте объект через POST `/sessions/:sessionId/command` или CLI `llm-sessiond client --config FILE command ID < request.json`. Wrapper нет; CLI передаёт **исходную stdin строку**, не пересериализует JSON.
 
 Pi prompt:
 

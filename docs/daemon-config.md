@@ -4,25 +4,15 @@ Config задаёт оператор, не HTTP-клиент. Здесь пол�
 
 ## Создание и ввод
 
-В подготовленном checkout с Node.js 24 создайте собственный временный файл. POSIX-пример печатает только путь, не token:
+Создайте собственный временный файл. POSIX-пример печатает только путь, не token:
 
 ```sh
-node --input-type=module <<'JS'
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
-const file = join(mkdtempSync(join(tmpdir(), 'sessiond-')), 'config.json');
-writeFileSync(file, JSON.stringify({
-  token: randomBytes(32).toString('base64url'), port: 3000,
-}), { mode: 0o600 });
-console.log(file);
-JS
+umask 077; f=$(mktemp); printf '{"token":"%s","port":3000}\n' "$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')" > "$f"; echo "$f"
 ```
 
 Ограничьте доступ к файлу и каталогу текущим оператором. В Windows нужен ACL: Unix mode его не заменяет. Не включайте config в Git. Token никогда не передавайте через argv, env, URL или log; Native CLI не получает token через startup config. Это не защита от враждебного процесса того же пользователя.
 
-[daemon-cli](../src/daemon-cli.ts) без аргументов читает один UTF8 JSON object из stdin до EOF, максимум 65536 bytes. [API CLI](contracts/surfaces/api-cli-client.md) читает файл по `--config`; ему нужен UTF8 **без BOM**. Порядок запуска — в [руководстве](local-daemon-api.md).
+[`llm-sessiond daemon`](../crates/llm-sessiond/src/main.rs) без аргументов читает один UTF8 JSON object из stdin до EOF, максимум 65536 bytes. [API CLI](contracts/surfaces/api-cli-client.md) читает файл по `--config`; ему нужен UTF8 **без BOM**. Порядок запуска — в [руководстве](local-daemon-api.md).
 
 ## Поля
 
@@ -51,4 +41,4 @@ Transport flags добавляет [Pi](contracts/surfaces/pi-text-harness.md) �
 
 При `port:0` возьмите фактический `listening.port`; клиенту нужен `--port ACTUAL_PORT`, автоматического discovery нет. Ошибки startup выводятся как `daemon startup failed`, без config/private причины.
 
-Источник схемы: [daemon-config.ts](../src/daemon-config.ts), выбор: [daemon-harnesses.ts](../src/daemon-harnesses.ts). [Границы безопасности](safety-and-validation.md).
+Источник схемы: [config.rs](../crates/llm-sessiond-api/src/config.rs), выбор: [harness_registry.rs](../crates/llm-sessiond-core/src/harness_registry.rs). [Границы безопасности](safety-and-validation.md).

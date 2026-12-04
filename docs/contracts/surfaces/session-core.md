@@ -4,7 +4,7 @@
 
 `SessionCore` управляет локальными сессиями через `HarnessPort`, не знает native протокола и хранит записи только в памяти. Историей, настройками и выполнением владеет Native CLI.
 
-`new SessionCore(port)` сохраняет вывод типа ответа Pi; create допускается без selector. `new SessionCore(registry)` принимает HarnessRegistry; [createHarnessRegistry](../../../src/harness-registry.ts) получает opaque IDs/default от доверенной composition. Port закрепляется **до публикации create** для всех операций. Изменения map влияют только на будущие create.
+`SessionCore::with_port(port)` сохраняет вывод типа ответа Pi; create допускается без selector. `SessionCore::with_registry(registry)` принимает HarnessRegistry; [create_harness_registry](../../../crates/llm-sessiond-core/src/harness_registry.rs) получает opaque IDs/default от доверенной composition. Port закрепляется **до публикации create** для всех операций. Изменения map влияют только на будущие create.
 
 [Pi](pi-text-harness.md) и [Claude](claude-code-harness.md) владеют своими процессами/каналами; [daemon](local-daemon-api.md) предоставляет HTTP/SSE. Полные определения [событий](../../events.md), [native семантики](../../native-commands.md), [безопасности и проверок](../../safety-and-validation.md) — обязательные части контракта.
 
@@ -36,7 +36,7 @@ Get/list возвращают `{sessionId,status}`; явный selector доба
 
 Reply допустим в starting/running без stop. Отсутствующий port.reply даёт rejected, исключение — unknown без приватной причины. Written означает callback+drain, не ACK. После stop/смены поколения поздний результат становится unknown; ошибки admission отдельны.
 
-`CoreError.code`: `closed`, `duplicate-session`, `session-not-found`, `invalid-state`, `harness-rejected`, `harness-unknown`; private причины не раскрываются. [Сигнатуры](../../../src/core.ts), [типы](../../../src/types.ts).
+`CoreError.code`: `closed`, `duplicate-session`, `session-not-found`, `invalid-state`, `harness-rejected`, `harness-unknown`; private причины не раскрываются. [Сигнатуры](../../../crates/llm-sessiond-core/src/core.rs), [типы](../../../crates/llm-sessiond-core/src/types.rs).
 
 ## Остановка и завершение работы
 
@@ -48,7 +48,7 @@ Confirmed возвращает SessionView stopped. Unknown или исключ�
 
 Shutdown синхронно закрывает create/start/command/reply/stop/get/list/subscribe (`closed`). Начатые операции могут закончиться; полученный ответ сохраняется, потерянный не выдумывается. Единственный обход пропускает только stopped. Сводка содержит IDs **этого обхода**: `stoppedSessionIds` для confirmed, `uncertainSessionIds` для unknown, `failedSessionIds` для rejected. Это не история или завершение модели/всех конкурентных операций.
 
-Повторный shutdown возвращает тот же Promise и результат, не новый cleanup. После closed публичный stop недоступен. [Подтверждение выхода и пределы очистки](../../safety-and-validation.md#остановка) обязательны. [Реализация гонок](../../../src/harness-session.ts).
+Повторный shutdown возвращает тот же Pending и результат, не новый cleanup. После closed публичный stop недоступен. [Подтверждение выхода и пределы очистки](../../safety-and-validation.md#остановка) обязательны. [Реализация гонок](../../../crates/llm-sessiond-core/src/harness_session.rs).
 
 ## События и ограничения
 

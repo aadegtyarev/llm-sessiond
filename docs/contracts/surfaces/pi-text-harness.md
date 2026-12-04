@@ -1,12 +1,12 @@
 # Pi text harness
 
-[createPiHarness(PiLaunch)](../../../src/pi-harness.ts) реализует `HarnessPort<NativeResponse>` для штатного Native Pi **1.5** RPC. `NativeResponse` — совместимый Pi export, не общий envelope. [Core](session-core.md) управляет локальным доступом; адаптер владеет своим процессом/каналом на сессию, framing, backpressure и корреляцией. Модуль `pi` — default composition; выбор Claude не меняет его гарантий.
+[createPiHarness(PiLaunch)](../../../adapters/llm-sessiond-pi/src/harness.rs) реализует `HarnessPort<NativeResponse>` для штатного Native Pi **1.5** RPC. `NativeResponse` — совместимый Pi export, не общий envelope. [Core](session-core.md) управляет локальным доступом; адаптер владеет своим процессом/каналом на сессию, framing, backpressure и корреляцией. Модуль `pi` — default composition; выбор Claude не меняет его гарантий.
 
 Pi владеет историей, persistence, настройками, очередью и agent loop. Полные [native команды/ответы](../../native-commands.md), [события](../../events.md), [config](../../daemon-config.md), [безопасность и проверки](../../safety-and-validation.md) — обязательные части контракта.
 
 ## Запуск
 
-Доверенный executable по умолчанию `pi`; prefixArgs/cwd и stopDeadlineMs задаёт оператор. Deadline конечный >0, default 5000ms: только ожидание stop. [Launch](../../../src/pi-process.ts) добавляет `--mode rpc`, не принуждает `--session/--no-session` или private extensions. `shell:false`; команды — JSON data, не shell args. Child env копирует parent без `PI_PACKAGE_DIR`, глобальное окружение не меняется. Native tools сохраняют права child, sandbox нет.
+Доверенный executable по умолчанию `pi`; prefixArgs/cwd и stopDeadlineMs задаёт оператор. Deadline конечный >0, default 5000ms: только ожидание stop. [Launch](../../../adapters/llm-sessiond-pi/src/process.rs) добавляет `--mode rpc`, не принуждает `--session/--no-session` или private extensions. Процесс запускается без shell; команды — JSON data, не shell args. Child env копирует parent без `PI_PACKAGE_DIR`, глобальное окружение не меняется. Native tools сохраняют права child, sandbox нет.
 
 Readiness требует коррелированный успешный get_state с object data, не spawn/таймер. Нет file identity proof, разбора истории, восстановления model/effort или idle policy. Неудачный start сохраняет child для явной очистки.
 

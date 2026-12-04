@@ -2,7 +2,7 @@
 
 ## Граница и нормативные справочники
 
-Внешний клиент управляет сессиями через HTTP/JSON и SSE без импорта TypeScript. Один daemon владеет одним [Core](session-core.md) и модулями [Pi](pi-text-harness.md)/[Claude](claude-code-harness.md); default — Pi. Native CLI владеет моделью, tools, permissions, историей, очередью и настройками.
+Внешний клиент управляет сессиями через HTTP/JSON и SSE без импорта Rust-крейтов. Один daemon владеет одним [Core](session-core.md) и модулями [Pi](pi-text-harness.md)/[Claude](claude-code-harness.md); default — Pi. Native CLI владеет моделью, tools, permissions, историей, очередью и настройками.
 
 TCP listener доступен только на `127.0.0.1`. Нет remote bind, Unix socket/named pipe, CORS, browser UI или публичного health endpoint без auth.
 
@@ -10,7 +10,7 @@ TCP listener доступен только на `127.0.0.1`. Нет remote bind,
 
 ## Конфигурация и readiness
 
-Node.js 24 CLI читает приватный config из stdin до EOF. [Схема](../../../src/daemon-config.ts) не импортирует backend runtime; launch задаёт доверенный оператор. Composition регистрирует только `pi` и `claude-code`; HTTP selector не выбирает executable/import path. Неизвестные поля и config IDs отвергаются до эффектов. Поля, defaults и приоритеты заданы в [config reference](../../daemon-config.md#поля).
+CLI `llm-sessiond daemon` читает приватный config из stdin до EOF. [Схема](../../../crates/llm-sessiond-api/src/config.rs) не импортирует backend runtime; launch задаёт доверенный оператор. Composition регистрирует только `pi` и `claude-code`; HTTP selector не выбирает executable/import path. Неизвестные поля и config IDs отвергаются до эффектов. Поля, defaults и приоритеты заданы в [config reference](../../daemon-config.md#поля).
 
 Каждый запрос, включая SSE, требует bearer: loopback не заменяет auth. Token не передают через argv/env/URL/log или Native startup config; Windows требует приватный ACL.
 
@@ -32,4 +32,4 @@ API предоставляет [десять маршрутов](../../api-refer
 
 Shutdown сразу закрывает admission, возвращает сводку [очистки Core](session-core.md#остановка-и-завершение-работы), затем закрывает потоки/listener. SIGINT/SIGTERM используют тот же путь. Unknown не all-cleaned: child может остаться жив, выход daemon не гарантирован. Полученный response сохраняется, неполученный при loss даёт harness-unknown; поздние callbacks не оживляют источник.
 
-Private config/исключения/stderr не публикуются. Остальные ограничения безопасности, очистки и платформ обязательны по [полному справочнику](../../safety-and-validation.md). [Transport](../../../src/daemon.ts), [routes](../../../src/daemon-routes.ts).
+Private config/исключения/stderr не публикуются. Остальные ограничения безопасности, очистки и платформ обязательны по [полному справочнику](../../safety-and-validation.md). [Transport](../../../crates/llm-sessiond-daemon/src/server.rs), [routes](../../../crates/llm-sessiond-daemon/src/routes.rs).

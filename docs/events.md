@@ -10,7 +10,7 @@
 
 ## Поля
 
-[CoreEvent](../src/types.ts): `session` содержит `session:SessionView`; остальные варианты — локальный `sessionId` и поля:
+[CoreEvent](../crates/llm-sessiond-core/src/types.rs): `session` содержит `session:SessionView`; остальные варианты — локальный `sessionId` и поля:
 
 | `type` | Поля |
 | --- | --- |
@@ -35,10 +35,10 @@ Claude публикует stream `text_delta`, не final assistant text. Tool I
 
 Core задаёт внешний `sessionId`, не `record.session_id`. Принимается актуальное поколение в starting/running без stop; native transition не меняет локальный маршрут. События не дают input correlation, thinking/liveness или подтверждения завершения всех background tasks.
 
-Payload — отделённый глубоко замороженный snapshot. Получатели фиксируются при publish, каждому доставка не более раза; отписка влияет на будущие публикации. Вложенные события любых типов/сессий идут FIFO после доставки предыдущего всем получателям. Исключения и rejected Promise изолируются, async завершения не ожидаются. Зависший или бесконечно публикующий callback не изолирован. Очередь не история. [events.ts](../src/events.ts).
+Payload — отделённый глубоко замороженный snapshot. Получатели фиксируются при publish, каждому доставка не более раза; отписка влияет на будущие публикации. Вложенные события любых типов/сессий идут FIFO после доставки предыдущего всем получателям. Исключения подписчиков изолируются, их завершения не ожидаются. Зависший или бесконечно публикующий callback не изолирован. Очередь не история. [events.rs](../crates/llm-sessiond-core/src/events.rs).
 
 ## Пределы
 
-Максимум 32 streams; каждому ≤256 ожидающих frames и 1048576 bytes, включая Node writable buffer и следующий frame. Overflow/oversize закрывает stream без truncate/silent drop; полнота после loss не восстанавливается. Медленный stream не блокирует Core/других consumers. [Реализация](../src/daemon-stream.ts).
+Максимум 32 streams; каждому ≤256 ожидающих frames и 1048576 bytes, включая буфер записи и следующий frame. Overflow/oversize закрывает stream без truncate/silent drop; полнота после loss не восстанавливается. Медленный stream не блокирует Core/других consumers. [Реализация](../crates/llm-sessiond-daemon/src/stream.rs).
 
 Display и полные native payload могут содержать секреты: фильтрации нет. [Безопасность](safety-and-validation.md), [ошибки API](api-reference.md#ошибки).
