@@ -135,21 +135,16 @@ impl PiExit {
     }
 
     /// `stop(deadlineMs)`: confirmed only through an observed exit. An already observed exit is
-    /// confirmed at once; otherwise `close_stdin` runs, SIGTERM goes to our own child, and the
-    /// watcher's observation is awaited until the deadline. A signal that could not be sent ends
-    /// the wait immediately, like the TS `catch`: without an observed exit the outcome is unknown.
-    pub async fn stop(
-        &self,
-        deadline: Duration,
-        close_stdin: impl Future<Output = ()>,
-    ) -> PortOutcome {
+    /// confirmed at once; otherwise SIGTERM goes to our own child and the watcher's observation
+    /// is awaited until the deadline. A signal that could not be sent ends the wait immediately,
+    /// like the TS `catch`: without an observed exit the outcome is unknown.
+    pub async fn stop(&self, deadline: Duration) -> PortOutcome {
         if self.exited() {
             return PortOutcome::Confirmed;
         }
-        // The TS timer starts before the stream is ended and the signal sent. An unrepresentable
-        // deadline never fires, as in `tokio::time::timeout`.
+        // The TS timer starts before the signal is sent. An unrepresentable deadline never
+        // fires, as in `tokio::time::timeout`.
         let deadline = tokio::time::Instant::now().checked_add(deadline);
-        close_stdin.await;
         let observed = self.observed();
         if !self.signal() {
             return self.outcome();

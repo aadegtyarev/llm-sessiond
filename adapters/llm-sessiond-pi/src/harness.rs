@@ -250,7 +250,14 @@ impl PiSession {
     async fn stop(&self, deadline: Duration) -> PortOutcome {
         self.stopping.store(true, Ordering::SeqCst);
         self.wire().fail();
-        self.exit.stop(deadline, self.wire().close_stdin()).await
+        // stdin ends before the signal, as in TS, but never waits: a write blocked on a full pipe
+        // must not delay the signal of our own child.
+        let closed = self.wire().close_stdin_now();
+        let outcome = self.exit.stop(deadline).await;
+        if !closed {
+            self.wire().close_stdin_now();
+        }
+        outcome
     }
 }
 

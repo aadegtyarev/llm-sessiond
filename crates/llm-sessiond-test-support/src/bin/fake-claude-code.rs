@@ -7,6 +7,10 @@
 //! `ready-error` (a native initialize error), `hold`/`release` of control requests, `inspect`,
 //! `fixture_emit`, `fixture_exit`, `fixture_malformed` and `fixture_eof`. Every other control
 //! request is answered with its own record.
+//!
+//! `--fixture-deaf-after-ready` has no TS counterpart: the initialize answer is the last frame
+//! read from stdin, so a later write blocks once the pipe is full and the stop signal must not
+//! wait for it. The child stays alive until it is signalled.
 
 use std::io::Write;
 use std::time::Duration;
@@ -41,6 +45,9 @@ async fn main() {
         held: Vec::new(),
         initialized: None,
     };
+    if args.iter().any(|arg| arg == "--fixture-deaf-after-ready") {
+        return serve_deaf(&mode, &mut state).await;
+    }
     // The blocking stdin of the TS fake, read on its own thread like any Node stream.
     let (sent, mut lines) = tokio::sync::mpsc::unbounded_channel::<std::io::Result<String>>();
     std::thread::spawn(move || {
@@ -92,6 +99,50 @@ async fn main() {
         "ignore-term" => tokio::time::sleep(Duration::from_secs(2)).await,
         "ready-loss" | "ready-pending" | "ready-error" => std::future::pending::<()>().await,
         _ => {}
+    }
+}
+
+/// `--fixture-deaf-after-ready`: the initialize answer is the last frame read from stdin. The
+/// blocking reads stay on this thread, so nothing drains the pipe afterwards and a write blocks
+/// once it is full; the child stays alive until it is signalled.
+async fn serve_deaf(mode: &str, state: &mut State) {
+    let stdin = std::io::stdin();
+    let mut input = String::new();
+    loop {
+        input.clear();
+        match stdin.read_line(&mut input) {
+            Ok(0) => return,
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("fake-claude-code: {error}");
+                return;
+            }
+        }
+        let Some(line) = input.strip_suffix('\n') else {
+            eprintln!("fake-claude-code: truncated fake stream-json frame");
+            return;
+        };
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let Ok(record) = serde_json::from_str::<Value>(line) else {
+            eprintln!("fake-claude-code: fake stream-json frame is not JSON");
+            return;
+        };
+        let Some(record) = record.as_object().cloned() else {
+            eprintln!("fake-claude-code: fake stream-json frame is not an object");
+            return;
+        };
+        let readiness = record.get("type").and_then(Value::as_str) == Some("control_request")
+            && record
+                .get("request")
+                .and_then(Value::as_object)
+                .and_then(|request| request.get("subtype"))
+                .and_then(Value::as_str)
+                == Some("initialize");
+        state.handle(mode, record);
+        if readiness {
+            // The initialize answer is sent: stdin is never read again.
+            std::future::pending::<()>().await;
+        }
     }
 }
 

@@ -274,9 +274,17 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> PiWire<R, W> {
         self.locked().broken
     }
 
-    /// `child.stdin.end()`: closes the pipe once no write is in flight; every later write fails.
-    pub async fn close_stdin(&self) {
-        self.writer.lock().await.take();
+    /// `child.stdin.end()`, without waiting for a write in flight: `true` once the pipe is closed,
+    /// `false` while a write still holds it. A write blocked on a full pipe must never delay the
+    /// stop signal, so the caller signals anyway and closes stdin again afterwards.
+    pub fn close_stdin_now(&self) -> bool {
+        match self.writer.try_lock() {
+            Ok(mut slot) => {
+                slot.take();
+                true
+            }
+            Err(_) => false,
+        }
     }
 
     /// One JSON line on stdin. The TS write callback and its `drain` are one `write_all`, so a

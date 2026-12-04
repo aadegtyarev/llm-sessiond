@@ -10,6 +10,10 @@
 //! SIGTERM for two seconds and then exits by itself, so a stop deadline passes without an
 //! observed exit and no process is left behind. It announces `{"type":"fixture-term-ignored"}`
 //! on stdout once the handler is in place: a SIGTERM that arrives earlier still kills it.
+//!
+//! `--fixture-deaf-after-ready` has no TS counterpart either: the readiness answer is the last
+//! thing read from stdin, so a later write blocks once the pipe is full and the stop signal must
+//! not wait for it. The child stays alive until it is signalled.
 
 use std::io::Write;
 use std::time::Duration;
@@ -49,6 +53,9 @@ async fn serve() -> Result<(), String> {
         startup: None,
         held: Vec::new(),
     };
+    if flag("--fixture-deaf-after-ready") {
+        return serve_deaf(&args, &mut state).await;
+    }
     // The blocking stdin of the TS fake, read on its own thread like any Node stream.
     let (sent, mut lines) = tokio::sync::mpsc::unbounded_channel::<std::io::Result<String>>();
     std::thread::spawn(move || {
@@ -86,6 +93,34 @@ async fn serve() -> Result<(), String> {
     Ok(())
 }
 
+/// `--fixture-deaf-after-ready`: the readiness answer is the last frame read from stdin. The
+/// blocking reads stay on this thread, so nothing drains the pipe afterwards and a write blocks
+/// once it is full; the child stays alive until it is signalled.
+async fn serve_deaf(args: &[String], state: &mut State) -> Result<(), String> {
+    let stdin = std::io::stdin();
+    let mut input = String::new();
+    loop {
+        input.clear();
+        match stdin.read_line(&mut input) {
+            Ok(0) => return Ok(()),
+            Ok(_) => {}
+            Err(error) => return Err(error.to_string()),
+        }
+        // A frame without its newline was cut by EOF (`truncated fake RPC frame`).
+        let Some(line) = input.strip_suffix('\n') else {
+            return Err("truncated fake RPC frame".into());
+        };
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let command = parse(line)?;
+        let readiness = command.get("type").and_then(Value::as_str) == Some("get_state");
+        state.handle_command(command, args).await?;
+        if readiness {
+            // The readiness answer is sent: stdin is never read again.
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
 struct State {
     /// The get_state of `--fixture-startup-question`, answered once the UI reply arrived.
     startup: Option<Record>,
@@ -95,11 +130,10 @@ struct State {
 
 impl State {
     async fn handle_line(&mut self, line: &str, args: &[String]) -> Result<(), String> {
-        let command = serde_json::from_str::<Value>(line)
-            .map_err(|error| error.to_string())?
-            .as_object()
-            .cloned()
-            .ok_or_else(|| "fake RPC frame is not an object".to_string())?;
+        self.handle_command(parse(line)?, args).await
+    }
+
+    async fn handle_command(&mut self, command: Record, args: &[String]) -> Result<(), String> {
         match command.get("type").and_then(Value::as_str) {
             Some("extension_ui_response") => {
                 send(
@@ -233,6 +267,15 @@ fn finish(command: &Record) {
             "received": command, "pid": std::process::id() })
     };
     respond(command, data);
+}
+
+/// The JSON object of one fake RPC frame.
+fn parse(line: &str) -> Result<Record, String> {
+    serde_json::from_str::<Value>(line)
+        .map_err(|error| error.to_string())?
+        .as_object()
+        .cloned()
+        .ok_or_else(|| "fake RPC frame is not an object".to_string())
 }
 
 fn respond(command: &Record, data: Value) {

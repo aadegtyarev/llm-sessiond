@@ -55,8 +55,9 @@ async fn kill_return_and_eof_are_not_proof_an_observed_exit_is(observation: Obse
     let stopped = tokio::spawn({
         let exit = Arc::clone(&exit);
         async move {
-            exit.stop(Duration::from_millis(1000), async move { drop(stdin) })
-                .await
+            // stdin ends before the signal, as the TS `child.stdin.end()` does.
+            drop(stdin);
+            exit.stop(Duration::from_millis(1000)).await
         }
     });
     tokio::task::yield_now().await;
@@ -73,7 +74,7 @@ async fn kill_return_and_eof_are_not_proof_an_observed_exit_is(observation: Obse
     // TS emits `exit` by hand; the fake exits by itself within its two seconds.
     exit.observed().await;
     assert_eq!(
-        exit.stop(Duration::from_millis(1000), async {}).await,
+        exit.stop(Duration::from_millis(1000)).await,
         PortOutcome::Confirmed
     );
 }
@@ -123,7 +124,7 @@ async fn pi_process_early_child_exit_is_observable_without_a_prior_subscriber() 
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(
-        exit.stop(Duration::from_millis(1000), async {}).await,
+        exit.stop(Duration::from_millis(1000)).await,
         PortOutcome::Confirmed
     );
     // A later observer sees the same fact without waiting for a new event.

@@ -77,8 +77,9 @@ async fn owned_cleanup_needs_an_observed_fact(observation: Observation) {
     let stopped = tokio::spawn({
         let exit = Arc::clone(&exit);
         async move {
-            exit.stop(Duration::from_millis(1000), async move { drop(stdin) })
-                .await
+            // stdin ends before the signal, as the TS `child.stdin.end()` does.
+            drop(stdin);
+            exit.stop(Duration::from_millis(1000)).await
         }
     });
     tokio::task::yield_now().await;
@@ -95,7 +96,7 @@ async fn owned_cleanup_needs_an_observed_fact(observation: Observation) {
     // TS emits `exit` by hand; the fake exits by itself within its two seconds.
     exit.observed().await;
     assert_eq!(
-        exit.stop(Duration::from_millis(1000), async {}).await,
+        exit.stop(Duration::from_millis(1000)).await,
         PortOutcome::Confirmed
     );
 }
