@@ -33,7 +33,7 @@ stateDiagram-v2
 | shutdown | до closed | сводка одного обхода |
 
 - `SessionCore::with_port(port)` сохраняет вывод типа ответа Pi; create допускается без selector. `SessionCore::with_registry(registry)` принимает HarnessRegistry; [create_harness_registry](../../../crates/llm-sessiond-core/src/harness_registry.rs) получает opaque IDs/default от доверенной composition. Port закрепляется **до публикации create** для всех операций; изменения map влияют только на будущие create. Command: параметры неизменны, native ошибка остаётся ответом. `NativeResponse` описывает Pi, не общий envelope. Команды конкурентны, сессии независимы; собственных очереди, input/run coordinator, idle admission или used IDs нет. Stop не abort RPC.
-- Get/list — не history/run/liveness. Изменение list не меняет карту; команды и ответы клонируются и глубоко замораживаются. Reply: written означает callback+drain, не ACK. После stop/смены поколения поздний результат становится unknown; ошибки admission отдельны.
+- Get/list — не history/run/liveness. Изменение list не меняет карту; команды и ответы клонируются в собственные значения, не разделяемые с источником. Reply: written означает callback+drain, не ACK. После stop/смены поколения поздний результат становится unknown; ошибки admission отдельны.
 
 `CoreError.code`; private причины не раскрываются. [Сигнатуры](../../../crates/llm-sessiond-core/src/core.rs), [типы](../../../crates/llm-sessiond-core/src/types.rs):
 
