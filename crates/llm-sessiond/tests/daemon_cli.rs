@@ -91,9 +91,9 @@ async fn client_without_arguments_is_invalid_input() {
     assert_invalid_input(&binary(&["client"], b"").await);
 }
 
-/// `daemon` on an ephemeral port: the listening line, then SIGTERM and the shutdown line.
+/// `daemon` on an ephemeral port: the listening line, then the shutdown line on a signal.
 #[cfg(unix)]
-mod sigterm {
+mod signals {
     use std::process::{ExitStatus, Stdio};
 
     use serde_json::{Value, json};
@@ -112,8 +112,8 @@ mod sigterm {
         })
     }
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_started_daemon_prints_listening_then_shutdown_on_sigterm_and_exits_0() {
+    /// The daemon of an ephemeral port, signalled once it reported the port it listens on.
+    async fn a_started_daemon_prints_listening_then_shutdown_on(signal: libc::c_int) {
         let config = json!({ "token": TOKEN, "port": 0 }).to_string();
         let mut child = Command::new(env!("CARGO_BIN_EXE_llm-sessiond"))
             .arg("daemon")
@@ -146,7 +146,7 @@ mod sigterm {
 
         let pid = child.id().expect("a pid") as libc::pid_t;
         // SAFETY: the pid is the one of the child this test spawned.
-        assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+        assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
 
         let mut shutdown = String::new();
         stdout
@@ -167,5 +167,15 @@ mod sigterm {
         let status: ExitStatus = child.wait().await.expect("the daemon exits");
         assert_eq!(status.code(), Some(0));
         assert!(stderr.await.expect("the stderr drain").is_empty());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_started_daemon_prints_listening_then_shutdown_on_sigterm_and_exits_0() {
+        a_started_daemon_prints_listening_then_shutdown_on(libc::SIGTERM).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_started_daemon_prints_listening_then_shutdown_on_sigint_and_exits_0() {
+        a_started_daemon_prints_listening_then_shutdown_on(libc::SIGINT).await;
     }
 }
