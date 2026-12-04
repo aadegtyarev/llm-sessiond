@@ -258,15 +258,28 @@ impl Utf8Decoder {
     }
 }
 
+/// Node's default `maxHeaderSize`: a larger head is a transport failure, never a slow read.
+const HEAD_LIMIT: usize = 16_384;
+
 /// The status, the headers and the bytes of the body that were read together with the head.
 async fn read_head(
     stream: &mut TcpStream,
 ) -> Result<(u16, Vec<(String, String)>, Vec<u8>), TransportError> {
     let mut buffer = Vec::new();
+    let mut scanned = 0;
     let end = loop {
-        if let Some(position) = find(&buffer, b"\r\n\r\n") {
-            break position + 4;
+        if let Some(position) = find(&buffer[scanned..], b"\r\n\r\n") {
+            let end = scanned + position + 4;
+            if end > HEAD_LIMIT {
+                return Err(TransportError::Head);
+            }
+            break end;
         }
+        if buffer.len() > HEAD_LIMIT {
+            return Err(TransportError::Head);
+        }
+        // The terminator may straddle two reads; only the last three bytes stay unscanned.
+        scanned = buffer.len().saturating_sub(3);
         let mut chunk = [0u8; 4096];
         let read = stream.read(&mut chunk).await?;
         if read == 0 {

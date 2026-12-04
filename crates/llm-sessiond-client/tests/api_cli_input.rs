@@ -385,6 +385,20 @@ async fn a_stdin_number_out_of_range_is_rejected_before_http() {
     assert_eq!(f.stub.accepts(), 0);
 }
 
+/// `serde_json` refuses JSON nested deeper than its 128-level limit where `JSON.parse` accepts
+/// it. Deviation of the port, recorded in the feature contract.
+#[tokio::test(flavor = "current_thread")]
+async fn a_stdin_json_deeper_than_the_parser_limit_is_rejected_before_http() {
+    let f = Fixture::start().await;
+    let input = format!(
+        "{{\"type\":\"future_native\",\"v\":{}{}}}",
+        "[".repeat(200),
+        "]".repeat(200)
+    );
+    assert_invalid(&f.with_config(&["command", "s"], input.as_bytes()).await);
+    assert_eq!(f.stub.accepts(), 0);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn command_payload_at_the_byte_limit_is_forwarded_and_one_more_byte_is_not() {
     let f = Fixture::start().await;

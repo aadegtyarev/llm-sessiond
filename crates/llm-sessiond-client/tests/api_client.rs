@@ -360,12 +360,85 @@ async fn a_redirect_is_refused_without_forwarding_the_bearer() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_bare_status_without_json_is_a_transport_failure() {
+async fn a_status_without_a_json_content_type_is_a_transport_failure() {
     let stub =
         Stub::start(|_| answer(400, &[("Content-Type", "text/plain")], b"private body")).await;
     let (code, text) = call(&stub, "GET", "/sessions", None, false).await;
     assert!(code.is_err());
     assert_eq!(text, "");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_empty_json_body_is_a_transport_failure() {
+    let stub = Stub::start(|_| answer(200, &[("Content-Type", "application/json")], b"")).await;
+    let (code, text) = call(&stub, "GET", "/sessions", None, false).await;
+    assert!(code.is_err());
+    assert_eq!(text, "");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_head_over_the_node_header_limit_is_a_transport_failure() {
+    let big = "a".repeat(20_000);
+    let stub = Stub::start(move |_| {
+        answer(
+            200,
+            &[("Content-Type", "application/json"), ("X-Big", &big)],
+            b"{}",
+        )
+    })
+    .await;
+    let (code, text) = call(&stub, "GET", "/sessions", None, false).await;
+    assert!(matches!(code, Err(TransportError::Head)));
+    assert_eq!(text, "");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_head_under_the_node_header_limit_is_read_whole() {
+    let big = "a".repeat(16_000);
+    let stub = Stub::start(move |_| {
+        answer(
+            200,
+            &[("Content-Type", "application/json"), ("X-Big", &big)],
+            b"{}",
+        )
+    })
+    .await;
+    let (code, text) = call(&stub, "GET", "/sessions", None, false).await;
+    assert_eq!(code.ok(), Some(0));
+    assert_eq!(text, "{}\n");
+}
+
+/// `JSON.parse` reads `1e400` as `Infinity`; `serde_json` refuses a number out of range, so the
+/// answer is a transport failure here. Deviation of the port, recorded in the feature contract.
+#[tokio::test(flavor = "current_thread")]
+async fn a_response_number_out_of_range_is_a_transport_failure() {
+    let stub = Stub::start(|_| {
+        answer(
+            200,
+            &[("Content-Type", "application/json")],
+            b"{\"n\":1e400}",
+        )
+    })
+    .await;
+    let (code, text) = call(&stub, "GET", "/sessions", None, false).await;
+    assert!(code.is_err());
+    assert_eq!(text, "");
+}
+
+/// The same deviation inside an event frame: the stream stops and the delivered prefix stays.
+#[tokio::test(flavor = "current_thread")]
+async fn an_event_data_number_out_of_range_stops_the_stream_with_the_delivered_prefix() {
+    let stub = Stub::start(|_| {
+        answer(
+            200,
+            &[("Content-Type", "text/event-stream")],
+            b"event: ready\ndata: {}\n\nevent: core\ndata: {\"n\":1e400}\n\n",
+        )
+    })
+    .await;
+    let (code, text) = call(&stub, "GET", "/events", None, true).await;
+    assert!(code.is_err());
+    assert_eq!(text, READY_LINE);
 }
 
 #[tokio::test(flavor = "current_thread")]
