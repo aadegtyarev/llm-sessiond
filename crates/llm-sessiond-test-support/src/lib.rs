@@ -1,3 +1,5 @@
+//! File comments name the TypeScript v0.3.1 sources this crate was ported from; they are in
+//! the `v0.3.1` git tag.
 pub mod deferred;
 pub mod fake_port;
 pub mod fixture_health;

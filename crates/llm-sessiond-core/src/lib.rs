@@ -4,6 +4,8 @@
 //! guarded step collected are published right after the state mutex is released, before anything
 //! else runs. That guarantee relies on the `current_thread` runtime, where no other task can run
 //! between the two; on a multi-thread runtime it would not hold.
+//! File comments name the TypeScript v0.3.1 sources this crate was ported from; they are in
+//! the `v0.3.1` git tag.
 
 pub mod core;
 pub mod events;

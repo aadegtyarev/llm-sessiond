@@ -3,6 +3,8 @@
 //! `daemon` is `src/daemon-cli.ts` with the trusted composition of `src/daemon-harnesses.ts`;
 //! `client` hands everything after the subcommand to [`llm_sessiond_client::run`]. No diagnostic
 //! ever carries a config, a token or a private reason.
+//! File comments name the TypeScript v0.3.1 sources this crate was ported from; they are in
+//! the `v0.3.1` git tag.
 
 use std::collections::BTreeMap;
 use std::io;
