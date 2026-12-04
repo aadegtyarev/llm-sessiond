@@ -2,7 +2,6 @@ pub mod core;
 pub mod events;
 pub mod harness_registry;
 mod harness_session;
-mod lock;
 pub mod pending;
 pub mod types;
 

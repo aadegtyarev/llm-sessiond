@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use llm_sessiond_api::{NativeCommand, QuestionReply};
@@ -10,7 +10,6 @@ use crate::events::{
 };
 use crate::harness_registry::HarnessRegistry;
 use crate::harness_session::{self, StopStep};
-use crate::lock::CoreLock;
 use crate::pending::{Pending, catch_panic, eager, poll_once};
 use crate::types::{
     CoreError, CoreErrorCode, CoreEvent, HarnessEvent, PortOutcome, ReplyOutcome, SessionStatus,
@@ -60,17 +59,17 @@ pub(crate) struct SessionRecord {
     pub(crate) start_outcome_while_stopping: Option<PortOutcome>,
 }
 
+/// The mutable state of a [SessionCore], reachable only through [Shared::with]. It has no access
+/// to the publisher: nothing can publish while the state mutex is held.
 pub(crate) struct CoreState {
     pub(crate) sessions: Vec<SessionRecord>,
-    pub(crate) publisher: EventPublisher,
     shutdown: Option<watch::Sender<Option<ShutdownResult>>>,
 }
 
 impl CoreState {
-    pub(crate) fn new() -> Self {
+    fn new() -> Self {
         CoreState {
             sessions: Vec::new(),
-            publisher: create_event_publisher(),
             shutdown: None,
         }
     }
@@ -93,9 +92,44 @@ impl CoreState {
         }
         Ok(())
     }
+}
 
-    pub(crate) fn publish(&self, event: CoreEvent) {
-        self.publisher.publish(event);
+/// What a [SessionCore] shares with the continuations it spawns: the state behind one plain
+/// mutex and, outside that mutex, the event publisher.
+pub(crate) struct Shared {
+    state: Mutex<CoreState>,
+    events: EventPublisher,
+}
+
+impl Shared {
+    fn new() -> Self {
+        Shared {
+            state: Mutex::new(CoreState::new()),
+            events: create_event_publisher(),
+        }
+    }
+
+    /// The only way to the state. `f` runs under the mutex and only mutates the state and
+    /// collects the events to publish into `out`; the guard is released before the collected
+    /// events are published, right after `f` returns. The guard therefore never escapes, nothing
+    /// is held across an `.await`, and subscribers never run under the mutex: their reentrant Core
+    /// calls acquire it in turn. No task can run between `f` returning and the publication on the
+    /// `current_thread` runtime, and every TS `publish`/`notify` is the last statement of its
+    /// synchronous block, so the event order is the TS one.
+    pub(crate) fn with<R>(&self, f: impl FnOnce(&mut CoreState, &mut Vec<CoreEvent>) -> R) -> R {
+        let (result, events) = {
+            let mut state = self.locked();
+            let mut events = Vec::new();
+            (f(&mut state, &mut events), events)
+        };
+        for event in events {
+            self.events.publish(event);
+        }
+        result
+    }
+
+    fn locked(&self) -> MutexGuard<'_, CoreState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -120,7 +154,7 @@ fn outcome_error(outcome: PortOutcome) -> Option<CoreError> {
 }
 
 pub struct SessionCore {
-    lock: Arc<CoreLock>,
+    shared: Arc<Shared>,
     harnesses: Arc<dyn HarnessRegistry>,
 }
 
@@ -128,14 +162,14 @@ impl SessionCore {
     /// Legacy single-port construction: create is allowed without a selector.
     pub fn with_port(port: Arc<dyn HarnessPort>) -> Self {
         SessionCore {
-            lock: Arc::new(CoreLock::new(CoreState::new())),
+            shared: Arc::new(Shared::new()),
             harnesses: Arc::new(crate::harness_registry::SinglePort { port }),
         }
     }
 
     pub fn with_registry(registry: Arc<dyn HarnessRegistry>) -> Self {
         SessionCore {
-            lock: Arc::new(CoreLock::new(CoreState::new())),
+            shared: Arc::new(Shared::new()),
             harnesses: registry,
         }
     }
@@ -145,7 +179,7 @@ impl SessionCore {
         session_id: &str,
         harness: Option<&str>,
     ) -> Result<SessionView, CoreError> {
-        self.lock.with(|state| {
+        self.shared.with(|state, out| {
             state.assert_open()?;
             if state.session(session_id).is_some() {
                 return Err(CoreError::new(CoreErrorCode::DuplicateSession));
@@ -158,16 +192,28 @@ impl SessionCore {
             state.sessions.push(harness_session::create_session_record(
                 session_id, port, harness,
             ));
-            let view = session_view(state.sessions.last().expect("just pushed"));
-            state.publish(CoreEvent::Session {
-                session: view.clone(),
+            out.push(CoreEvent::Session {
+                session: session_view(state.sessions.last().expect("just pushed")),
             });
-            Ok(view)
+            Ok(())
+        })?;
+        // TS reads the view after the publication (`return sessionView(record)`).
+        Ok(self.projection(session_id))
+    }
+
+    /// `sessionView(session)` in TS: the current projection without an admission check.
+    fn projection(&self, session_id: &str) -> SessionView {
+        self.shared.with(|state, _out| {
+            session_view(
+                state
+                    .session(session_id)
+                    .expect("sessions are never removed"),
+            )
         })
     }
 
     pub fn get(&self, session_id: &str) -> Result<SessionView, CoreError> {
-        self.lock.with(|state| {
+        self.shared.with(|state, _out| {
             state.assert_open()?;
             Ok(session_view(
                 state.session(session_id).ok_or_else(session_not_found)?,
@@ -176,21 +222,19 @@ impl SessionCore {
     }
 
     pub fn list(&self) -> Result<Vec<SessionView>, CoreError> {
-        self.lock.with(|state| {
+        self.shared.with(|state, _out| {
             state.assert_open()?;
             Ok(state.sessions.iter().map(session_view).collect())
         })
     }
 
     pub fn subscribe(&self, listener: Subscriber) -> Result<Subscription, CoreError> {
-        self.lock.with(|state| {
-            state.assert_open()?;
-            Ok(state.publisher.subscribe(listener))
-        })
+        self.shared.with(|state, _out| state.assert_open())?;
+        Ok(self.shared.events.subscribe(listener))
     }
 
     pub fn start(&self, session_id: &str) -> Pending<Result<SessionView, CoreError>> {
-        let prepared = self.lock.with(|state| {
+        let prepared = self.shared.with(|state, _out| {
             state.assert_open()?;
             let session = state
                 .session_mut(session_id)
@@ -205,15 +249,16 @@ impl SessionCore {
             Err(error) => return Pending::Resolved(Err(error)),
             Ok(prepared) => prepared,
         };
-        let lock = Arc::clone(&self.lock);
+        let shared = Arc::clone(&self.shared);
         let id = session_id.to_owned();
         eager(async move {
-            let emit = harness_session::harness_emitter(Arc::clone(&lock), id.clone(), generation);
+            let emit =
+                harness_session::harness_emitter(Arc::clone(&shared), id.clone(), generation);
             // The port's own statements before its first await run here, then `starting` is published.
             let mut call = Box::pin(harness_session::call_port(port.start(id.clone(), emit)));
             let first = poll_once(call.as_mut());
-            lock.with(|state| {
-                state.publish(CoreEvent::Session {
+            shared.with(|state, out| {
+                out.push(CoreEvent::Session {
                     session: session_view(state.session(&id).expect("sessions are never removed")),
                 })
             });
@@ -221,7 +266,16 @@ impl SessionCore {
                 std::task::Poll::Ready(outcome) => outcome,
                 std::task::Poll::Pending => call.await,
             };
-            lock.with(|state| harness_session::finish_start(state, &id, generation, outcome))
+            let outcome = shared.with(|state, out| {
+                harness_session::finish_start(state, &id, generation, outcome, out)
+            })?;
+            // TS: `if (!outcome) return sessionView(session); if (outcome.kind !== 'confirmed') throw …`.
+            if let Some(error) = outcome.and_then(outcome_error) {
+                return Err(error);
+            }
+            Ok(shared.with(|state, _out| {
+                session_view(state.session(&id).expect("sessions are never removed"))
+            }))
         })
     }
 
@@ -230,7 +284,7 @@ impl SessionCore {
         session_id: &str,
         command: NativeCommand,
     ) -> Pending<Result<CommandResult, CoreError>> {
-        let prepared = self.lock.with(|state| {
+        let prepared = self.shared.with(|state, _out| {
             state.assert_open()?;
             let session = state.session(session_id).ok_or_else(session_not_found)?;
             if session.status != SessionStatus::Running || session.stop_requested {
@@ -260,7 +314,7 @@ impl SessionCore {
         session_id: &str,
         reply: QuestionReply,
     ) -> Pending<Result<ReplyOutcome, CoreError>> {
-        let prepared = self.lock.with(|state| {
+        let prepared = self.shared.with(|state, _out| {
             state.assert_open()?;
             let session = state.session(session_id).ok_or_else(session_not_found)?;
             if session.stop_requested
@@ -277,7 +331,7 @@ impl SessionCore {
             Err(error) => return Pending::Resolved(Err(error)),
             Ok(prepared) => prepared,
         };
-        let lock = Arc::clone(&self.lock);
+        let shared = Arc::clone(&self.shared);
         let id = session_id.to_owned();
         eager(async move {
             // Any port throw is unknown, never native consumption.
@@ -285,7 +339,7 @@ impl SessionCore {
                 .await
                 .unwrap_or(Ok(ReplyOutcome::Unknown))
                 .unwrap_or(ReplyOutcome::Unknown);
-            Ok(lock.with(|state| {
+            Ok(shared.with(|state, _out| {
                 let session = state.session(&id).expect("sessions are never removed");
                 // A late result after stop or a generation change is unknown, never a native receipt.
                 if session.generation != generation || session.stop_requested {
@@ -299,27 +353,20 @@ impl SessionCore {
 
     pub fn stop(&self, session_id: &str) -> Pending<Result<SessionView, CoreError>> {
         enum Prepared {
-            Done(Result<SessionView, CoreError>),
+            Done(Result<(), CoreError>),
             Await {
                 port: Arc<dyn HarnessPort>,
                 stop_previously_requested: bool,
             },
         }
-        let prepared = self.lock.with(|state| {
+        let prepared = self.shared.with(|state, out| {
             state.assert_open()?;
-            let CoreState {
-                sessions,
-                publisher,
-                ..
-            } = state;
-            let session = sessions
-                .iter_mut()
-                .find(|session| session.id == session_id)
+            let session = state
+                .session_mut(session_id)
                 .ok_or_else(session_not_found)?;
-            Ok(match harness_session::stop_prefix(session, publisher) {
-                StopStep::Done(PortOutcome::Confirmed) => Prepared::Done(Ok(session_view(session))),
+            Ok(match harness_session::stop_prefix(session, out) {
                 StopStep::Done(outcome) => {
-                    Prepared::Done(Err(outcome_error(outcome).expect("unconfirmed outcome")))
+                    Prepared::Done(outcome_error(outcome).map_or(Ok(()), Err))
                 }
                 StopStep::Await {
                     port,
@@ -330,66 +377,81 @@ impl SessionCore {
                 },
             })
         });
-        let prepared = match prepared {
-            Err(error) => return Pending::Resolved(Err(error)),
-            Ok(prepared) => prepared,
-        };
         match prepared {
-            Prepared::Done(result) => Pending::Resolved(result),
-            Prepared::Await {
+            Err(error) => Pending::Resolved(Err(error)),
+            // A local stop published its event already; the view is read after it, as in TS.
+            Ok(Prepared::Done(result)) => {
+                Pending::Resolved(result.map(|()| self.projection(session_id)))
+            }
+            Ok(Prepared::Await {
                 port,
                 stop_previously_requested,
-            } => {
-                let lock = Arc::clone(&self.lock);
+            }) => {
+                let shared = Arc::clone(&self.shared);
                 let id = session_id.to_owned();
                 eager(async move {
                     let outcome = harness_session::call_port(port.stop(&id)).await;
-                    lock.with(|state| {
-                        let CoreState {
-                            sessions,
-                            publisher,
-                            ..
-                        } = state;
-                        let session = sessions
-                            .iter_mut()
-                            .find(|session| session.id == id)
-                            .expect("sessions are never removed");
-                        let outcome = harness_session::stop_continue(
+                    let outcome = shared.with(|state, out| {
+                        let session = state.session_mut(&id).expect("sessions are never removed");
+                        harness_session::stop_continue(
                             session,
                             stop_previously_requested,
                             outcome,
-                            publisher,
-                        );
-                        match outcome_error(outcome) {
-                            Some(error) => Err(error),
-                            None => Ok(session_view(session)),
-                        }
-                    })
+                            out,
+                        )
+                    });
+                    match outcome_error(outcome) {
+                        Some(error) => Err(error),
+                        None => Ok(shared.with(|state, _out| {
+                            session_view(state.session(&id).expect("sessions are never removed"))
+                        })),
+                    }
                 })
             }
         }
     }
 
+    /// Closes admission synchronously. Every call returns a handle to the one memoized result.
     pub fn shutdown(&self) -> Pending<ShutdownResult> {
-        let (pending, pass) = self.lock.with(|state| {
-            if let Some(sender) = &state.shutdown {
-                return (Pending::Shared(sender.subscribe()), None);
-            }
-            let (sender, receiver) = watch::channel(None);
-            state.shutdown = Some(sender.clone());
-            let sessions: Vec<String> = state
-                .sessions
-                .iter()
-                .map(|session| session.id.clone())
-                .collect();
-            (Pending::Shared(receiver), Some((sender, sessions)))
-        });
-        if let Some((sender, sessions)) = pass {
-            let lock = Arc::clone(&self.lock);
-            let _ = eager(async move {
-                let _ = sender.send(Some(harness_session::stop_all(lock, sessions).await));
-            });
+        enum Memoized {
+            Existing(watch::Receiver<Option<ShutdownResult>>),
+            Fresh {
+                sender: watch::Sender<Option<ShutdownResult>>,
+                receiver: watch::Receiver<Option<ShutdownResult>>,
+                sessions: Vec<String>,
+            },
         }
-        pending
+        let memoized = self.shared.with(|state, _out| match &state.shutdown {
+            Some(sender) => Memoized::Existing(sender.subscribe()),
+            None => {
+                let (sender, receiver) = watch::channel(None);
+                state.shutdown = Some(sender.clone());
+                // Admission is closed from here on, so no session can be added to this list.
+                let sessions = state
+                    .sessions
+                    .iter()
+                    .map(|session| session.id.clone())
+                    .collect();
+                Memoized::Fresh {
+                    sender,
+                    receiver,
+                    sessions,
+                }
+            }
+        });
+        match memoized {
+            Memoized::Existing(receiver) => Pending::Shared(receiver),
+            Memoized::Fresh {
+                sender,
+                receiver,
+                sessions,
+            } => {
+                let shared = Arc::clone(&self.shared);
+                let _ = eager(async move {
+                    let _ = sender.send(Some(harness_session::stop_all(shared, sessions).await));
+                });
+                Pending::Shared(receiver)
+            }
+        }
     }
 }

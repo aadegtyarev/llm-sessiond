@@ -17,7 +17,7 @@ pub(crate) fn accept_harness_event(
     session: &SessionRecord,
     generation: u64,
     event: HarnessEvent,
-    notify: &dyn Fn(CoreEvent),
+    out: &mut Vec<CoreEvent>,
 ) {
     if session.generation != generation
         || session.stop_requested
@@ -28,7 +28,7 @@ pub(crate) fn accept_harness_event(
     {
         return;
     }
-    notify(event.with_session_id(session.id.clone()));
+    out.push(event.with_session_id(session.id.clone()));
 }
 
 pub type Subscriber = Arc<dyn Fn(&CoreEvent) + Send + Sync>;
@@ -42,6 +42,8 @@ struct PublisherInner {
 
 /// events.ts `createEventPublisher()`: publish-time recipient snapshots, every recipient at most
 /// once per event, nested publications FIFO after the outer delivery, subscriber errors isolated.
+/// Clones share one publisher, like the one TS object.
+#[derive(Clone)]
 pub struct EventPublisher {
     inner: Arc<Mutex<PublisherInner>>,
 }

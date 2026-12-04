@@ -263,9 +263,11 @@ async fn core_lifecycle_local_projections_admission_reentrant_shutdown_and_no_le
         .unwrap();
     let shutdown = core.shutdown();
     assert_eq!(core.shutdown(), shutdown);
-    // The single pass ran during the eager poll (the default stop confirms at once).
+    // `wait` consumes its handle: the memoized result is awaited through an equal fresh call.
+    core.shutdown().await;
+    // The subscriber's reentrant call during the single pass returned the memoized handle.
     assert!(matches!(nested.lock().unwrap().take(), Some(handle) if handle == shutdown));
-    shutdown.await;
+    assert_eq!(core.shutdown(), shutdown);
     waiting.resolve(None);
     lost.await;
     for error in [

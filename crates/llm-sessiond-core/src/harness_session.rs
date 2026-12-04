@@ -1,11 +1,10 @@
 use std::sync::Arc;
 
-use crate::core::{CoreState, HarnessEmitter, HarnessPort, SessionRecord};
-use crate::events::{EventPublisher, accept_harness_event, session_view};
-use crate::lock::CoreLock;
+use crate::core::{CoreState, HarnessEmitter, HarnessPort, SessionRecord, Shared};
+use crate::events::{accept_harness_event, session_view};
 use crate::pending::catch_panic;
 use crate::types::{
-    CoreError, CoreErrorCode, CoreEvent, PortOutcome, SessionStatus, SessionView, ShutdownResult,
+    CoreError, CoreErrorCode, CoreEvent, PortOutcome, SessionStatus, ShutdownResult,
 };
 
 pub(crate) fn create_session_record(
@@ -28,16 +27,16 @@ pub(crate) fn create_session_record(
 /// The emitter handed to a port start: harness events pass the generation/status/stop gates and
 /// reach subscribers with the Core-side `sessionId`.
 pub(crate) fn harness_emitter(
-    lock: Arc<CoreLock>,
+    shared: Arc<Shared>,
     session_id: String,
     generation: u64,
 ) -> HarnessEmitter {
     Arc::new(move |event| {
-        lock.with(|state| {
+        shared.with(|state, out| {
             let Some(session) = state.session(&session_id) else {
                 return;
             };
-            accept_harness_event(session, generation, event, &|event| state.publish(event));
+            accept_harness_event(session, generation, event, out);
         })
     })
 }
@@ -47,30 +46,31 @@ pub(crate) fn start_prefix(session: &mut SessionRecord) -> u64 {
     session.generation
 }
 
-/// The statements after `await port.start(...)`: `Ok` is the view, `Err` the thrown CoreError.
+/// The statements after `await port.start(...)`: `Ok(None)` is the TS `return null`, `Ok(Some)` the
+/// returned outcome, `Err` the thrown CoreError. The session event goes to `out`.
 pub(crate) fn finish_start(
     state: &mut CoreState,
     session_id: &str,
     generation: u64,
     outcome: PortOutcome,
-) -> Result<SessionView, CoreError> {
+    out: &mut Vec<CoreEvent>,
+) -> Result<Option<PortOutcome>, CoreError> {
     let session = state
         .session_mut(session_id)
         .expect("sessions are never removed");
     if session.generation != generation || session.status != SessionStatus::Starting {
-        return Ok(session_view(session));
+        return Ok(None);
     }
     if session.stop_requested {
         session.start_outcome_while_stopping = Some(outcome);
-        return Ok(session_view(session));
+        return Ok(None);
     }
     session.status = started_status(outcome);
-    let view = session_view(session);
-    state.publish(CoreEvent::Session {
-        session: view.clone(),
+    out.push(CoreEvent::Session {
+        session: session_view(session),
     });
     match outcome {
-        PortOutcome::Confirmed => Ok(view),
+        PortOutcome::Confirmed => Ok(Some(outcome)),
         PortOutcome::Rejected => Err(CoreError::new(CoreErrorCode::HarnessRejected)),
         PortOutcome::Unknown => Err(CoreError::new(CoreErrorCode::HarnessUnknown)),
     }
@@ -92,13 +92,15 @@ pub(crate) enum StopStep {
     },
 }
 
-pub(crate) fn stop_prefix(session: &mut SessionRecord, publisher: &EventPublisher) -> StopStep {
+/// The statements of a stop before its `await port.stop(...)`; a local stop's session event goes
+/// to `out`.
+pub(crate) fn stop_prefix(session: &mut SessionRecord, out: &mut Vec<CoreEvent>) -> StopStep {
     match session.status {
         SessionStatus::Created => {
             session.status = SessionStatus::Stopped;
             session.stop_requested = true;
             session.generation += 1;
-            publisher.publish(CoreEvent::Session {
+            out.push(CoreEvent::Session {
                 session: session_view(session),
             });
             StopStep::Done(PortOutcome::Confirmed)
@@ -117,12 +119,12 @@ pub(crate) fn stop_prefix(session: &mut SessionRecord, publisher: &EventPublishe
     }
 }
 
-/// The statements after `await port.stop(...)`; returns the outcome kind.
+/// The statements after `await port.stop(...)`; returns the outcome kind. Session events go to `out`.
 pub(crate) fn stop_continue(
     session: &mut SessionRecord,
     stop_previously_requested: bool,
     outcome: PortOutcome,
-    publisher: &EventPublisher,
+    out: &mut Vec<CoreEvent>,
 ) -> PortOutcome {
     session.stop_in_flight = false;
     if outcome == PortOutcome::Rejected {
@@ -133,7 +135,7 @@ pub(crate) fn stop_continue(
             && session.status == SessionStatus::Starting
         {
             session.status = started_status(start_outcome);
-            publisher.publish(CoreEvent::Session {
+            out.push(CoreEvent::Session {
                 session: session_view(session),
             });
         }
@@ -146,13 +148,13 @@ pub(crate) fn stop_continue(
     } else {
         SessionStatus::Unknown
     };
-    publisher.publish(CoreEvent::Session {
+    out.push(CoreEvent::Session {
         session: session_view(session),
     });
     outcome
 }
 
-pub(crate) async fn stop_all(lock: Arc<CoreLock>, sessions: Vec<String>) -> ShutdownResult {
+pub(crate) async fn stop_all(shared: Arc<Shared>, sessions: Vec<String>) -> ShutdownResult {
     let mut result = ShutdownResult {
         stopped_session_ids: Vec::new(),
         uncertain_session_ids: Vec::new(),
@@ -167,21 +169,13 @@ pub(crate) async fn stop_all(lock: Arc<CoreLock>, sessions: Vec<String>) -> Shut
                 stop_previously_requested: bool,
             },
         }
-        let step = lock.with(|state| {
-            let CoreState {
-                sessions,
-                publisher,
-                ..
-            } = state;
-            let session = sessions
-                .iter_mut()
-                .find(|session| session.id == id)
-                .expect("sessions are never removed");
+        let step = shared.with(|state, out| {
+            let session = state.session_mut(&id).expect("sessions are never removed");
             // The single pass skips only stopped sessions.
             if session.status == SessionStatus::Stopped {
                 return Step::Skip;
             }
-            match stop_prefix(session, publisher) {
+            match stop_prefix(session, out) {
                 StopStep::Done(outcome) => Step::Done(outcome),
                 StopStep::Await {
                     port,
@@ -200,17 +194,9 @@ pub(crate) async fn stop_all(lock: Arc<CoreLock>, sessions: Vec<String>) -> Shut
                 stop_previously_requested,
             } => {
                 let outcome = call_port(port.stop(&id)).await;
-                lock.with(|state| {
-                    let CoreState {
-                        sessions,
-                        publisher,
-                        ..
-                    } = state;
-                    let session = sessions
-                        .iter_mut()
-                        .find(|session| session.id == id)
-                        .expect("sessions are never removed");
-                    stop_continue(session, stop_previously_requested, outcome, publisher)
+                shared.with(|state, out| {
+                    let session = state.session_mut(&id).expect("sessions are never removed");
+                    stop_continue(session, stop_previously_requested, outcome, out)
                 })
             }
         };
