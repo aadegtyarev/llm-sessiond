@@ -29,9 +29,15 @@ async fn daemon_auth_required_before_routing(path: &str) {
         let spec = RequestSpec::get(path).with_header("Authorization", &authorization);
         let response = api.client.send(&spec).await.expect("an answer");
         assert_eq!(response.status, 401, "for {authorization:?}");
-        assert_eq!(answer(response).await, json!({ "error": { "code": "auth" } }));
+        assert_eq!(
+            answer(response).await,
+            json!({ "error": { "code": "auth" } })
+        );
     }
-    assert_eq!(api.client.request("/sessions", None).await.unwrap(), json!([]));
+    assert_eq!(
+        api.client.request("/sessions", None).await.unwrap(),
+        json!([])
+    );
     api.close().await;
 }
 
@@ -81,11 +87,7 @@ async fn api_admission_rejects_malformed_transport_json_dto_oversize_before_effe
     ] {
         let response = api
             .client
-            .request_status(
-                "/sessions",
-                Some(&json!({ "sessionId": value })),
-                400,
-            )
+            .request_status("/sessions", Some(&json!({ "sessionId": value })), 400)
             .await
             .expect("a refusal");
         assert_eq!(response, json!({ "error": { "code": "schema" } }));
@@ -94,7 +96,10 @@ async fn api_admission_rejects_malformed_transport_json_dto_oversize_before_effe
     let spec = api.client.authorized(RequestSpec::post("/sessions"));
     let response = api.client.send(&spec).await.expect("an answer");
     assert_eq!(response.status, 415);
-    assert_eq!(answer(response).await, json!({ "error": { "code": "content-type" } }));
+    assert_eq!(
+        answer(response).await,
+        json!({ "error": { "code": "content-type" } })
+    );
     // A body over the limit is refused before the Core sees it.
     let response = api
         .client
@@ -119,18 +124,29 @@ async fn api_admission_rejects_malformed_transport_json_dto_oversize_before_effe
         .with_header("Origin", "http://example.test");
     let response = api.client.send(&spec).await.expect("an answer");
     assert_eq!(response.status, 400);
-    assert_eq!(answer(response).await, json!({ "error": { "code": "transport" } }));
+    assert_eq!(
+        answer(response).await,
+        json!({ "error": { "code": "transport" } })
+    );
     let response = api
         .client
         .request_status("/sessions/%73", None, 400)
         .await
         .expect("a refusal");
     assert_eq!(response, json!({ "error": { "code": "transport" } }));
-    let spec = api.client.authorized(RequestSpec::new("DELETE", "/sessions"));
+    let spec = api
+        .client
+        .authorized(RequestSpec::new("DELETE", "/sessions"));
     let response = api.client.send(&spec).await.expect("an answer");
     assert_eq!(response.status, 405);
-    assert_eq!(answer(response).await, json!({ "error": { "code": "method" } }));
-    assert_eq!(api.client.request("/sessions", None).await.unwrap(), json!([]));
+    assert_eq!(
+        answer(response).await,
+        json!({ "error": { "code": "method" } })
+    );
+    assert_eq!(
+        api.client.request("/sessions", None).await.unwrap(),
+        json!([])
+    );
     api.close().await;
 }
 
@@ -165,7 +181,10 @@ async fn daemon_raw_admission(scenario: &str) {
     assert_eq!(response.status, expected);
     let body = String::from_utf8_lossy(&response.body).into_owned();
     assert!(!body.contains(TOKEN), "the token is not in the answer");
-    assert_eq!(api.client.request("/sessions", None).await.unwrap(), json!([]));
+    assert_eq!(
+        api.client.request("/sessions", None).await.unwrap(),
+        json!([])
+    );
     api.close().await;
 }
 

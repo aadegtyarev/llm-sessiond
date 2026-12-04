@@ -21,8 +21,8 @@ use hyper_util::rt::TokioIo;
 use serde::Serialize;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
-use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::Stream;
+use tokio_stream::wrappers::ReceiverStream;
 
 use llm_sessiond_api::{ApiError, fields};
 use llm_sessiond_core::{
@@ -130,9 +130,7 @@ pub async fn listen_daemon(
             return Err(DaemonError::Bind(error));
         }
     };
-    let address = listener
-        .local_addr()
-        .map_err(DaemonError::Bind)?;
+    let address = listener.local_addr().map_err(DaemonError::Bind)?;
     let (stop, stop_receiver) = watch::channel(false);
     let (closed, _) = watch::channel(false);
     let context = Arc::new(ServerContext {
@@ -251,7 +249,7 @@ async fn serve_connection(stream: TcpStream, context: Arc<ServerContext>) {
         let cancel = cancel.clone();
         async move { Ok::<_, std::convert::Infallible>(handle(request, context, cancel).await) }
     });
-    let _ = tokio::select! {
+    tokio::select! {
         _ = hyper::server::conn::http1::Builder::new()
             .max_buf_size(MAX_HEADER_SIZE)
             .timer(hyper_util::rt::TokioTimer::new())
@@ -260,7 +258,7 @@ async fn serve_connection(stream: TcpStream, context: Arc<ServerContext>) {
             .serve_connection(TokioIo::new(stream), service) => {}
         // A stream that overflowed aborts its connection: the frames it lost are lost.
         _ = cancel_receiver.changed() => {}
-    };
+    }
     context.live.fetch_sub(1, Ordering::SeqCst);
     context.maybe_closed();
 }
@@ -359,20 +357,17 @@ fn open_event_stream(
         return error_response(503, "stream-limit");
     }
     let active = Arc::new(AtomicBool::new(true));
-    let (queue, receiver) = StreamQueue::new(
-        STREAM_FRAMES,
-        {
-            let active = Arc::clone(&active);
-            let cancel = cancel.clone();
-            Arc::new(move |reason| {
-                active.store(false, Ordering::SeqCst);
-                if reason == StreamEnd::Overflow {
-                    // The queue overflowed: the connection is aborted, the frames are lost.
-                    cancel.send_replace(true);
-                }
-            })
-        },
-    );
+    let (queue, receiver) = StreamQueue::new(STREAM_FRAMES, {
+        let active = Arc::clone(&active);
+        let cancel = cancel.clone();
+        Arc::new(move |reason| {
+            active.store(false, Ordering::SeqCst);
+            if reason == StreamEnd::Overflow {
+                // The queue overflowed: the connection is aborted, the frames are lost.
+                cancel.send_replace(true);
+            }
+        })
+    });
     let subscription = match context.core.subscribe({
         let queue = Arc::clone(&queue);
         Arc::new(move |event: &CoreEvent| {
@@ -492,9 +487,7 @@ fn document(text: String) -> ResponseBody {
 fn error_response(status: u16, code: &str) -> Response<ResponseBody> {
     let body = serde_json::json!({ "error": { "code": code } }).to_string();
     let mut response = Response::builder()
-        .status(
-            StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-        )
+        .status(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
         .header("Content-Type", "application/json")
         .header("Cache-Control", "no-store")
         .header("X-Content-Type-Options", "nosniff")

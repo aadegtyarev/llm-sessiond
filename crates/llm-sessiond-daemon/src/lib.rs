@@ -9,4 +9,6 @@ pub mod server;
 pub mod stream;
 
 pub use server::{Daemon, DaemonError, HarnessSource, listen_daemon};
-pub use stream::{STREAM_BYTES, STREAM_CLIENTS, STREAM_FRAMES, StreamEnd, StreamQueue, StreamState};
+pub use stream::{
+    STREAM_BYTES, STREAM_CLIENTS, STREAM_FRAMES, StreamEnd, StreamQueue, StreamState,
+};

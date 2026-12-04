@@ -83,10 +83,7 @@ impl StreamQueue {
             return;
         }
         // The lock is released before the stream is closed: `close` takes it again.
-        let outcome = self
-            .locked()
-            .as_ref()
-            .map(|sender| sender.try_send(frame));
+        let outcome = self.locked().as_ref().map(|sender| sender.try_send(frame));
         match outcome {
             Some(Ok(())) => {}
             Some(Err(mpsc::error::TrySendError::Full(_))) => {

@@ -66,7 +66,7 @@ async fn api_disconnect_command_keeps_no_cancellation_retry_stop_or_history_repl
     let calls = port.commands();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].0, "s");
-    assert_eq!(Value::Object(calls[0].1 .0.clone()), command);
+    assert_eq!(Value::Object(calls[0].1.0.clone()), command);
     assert!(port.stops().is_empty());
     port.emit(
         "s",
@@ -82,7 +82,7 @@ async fn api_disconnect_command_keeps_no_cancellation_retry_stop_or_history_repl
     );
     let calls = port.commands();
     assert_eq!(calls.len(), 1);
-    assert_eq!(Value::Object(calls[0].1 .0.clone()), command);
+    assert_eq!(Value::Object(calls[0].1.0.clone()), command);
     assert!(port.stops().is_empty());
     // A new stream has no history: only the frames that arrive after it.
     let mut reconnected = api.client.stream().await.expect("an event stream");
@@ -131,7 +131,7 @@ async fn api_disconnect_command_keeps_no_cancellation_retry_stop_or_history_repl
     );
     let calls = port.commands();
     assert_eq!(calls.len(), 1);
-    assert_eq!(Value::Object(calls[0].1 .0.clone()), command);
+    assert_eq!(Value::Object(calls[0].1.0.clone()), command);
     assert_eq!(port.stops(), ["s"]);
     assert_eq!(
         api.client

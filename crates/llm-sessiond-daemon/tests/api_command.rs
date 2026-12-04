@@ -41,7 +41,10 @@ async fn api_compact_same_command_path(body: Value) {
     as_command.insert("type".into(), json!("compact"));
     assert_eq!(
         api.client
-            .request("/sessions/s/command", Some(&Value::Object(as_command.clone())))
+            .request(
+                "/sessions/s/command",
+                Some(&Value::Object(as_command.clone()))
+            )
             .await
             .unwrap(),
         result
@@ -51,7 +54,10 @@ async fn api_compact_same_command_path(body: Value) {
         .iter()
         .map(|(_, command)| recorded(command))
         .collect();
-    assert_eq!(calls, vec![Value::Object(as_command.clone()), Value::Object(as_command)]);
+    assert_eq!(
+        calls,
+        vec![Value::Object(as_command.clone()), Value::Object(as_command)]
+    );
     api.close().await;
 }
 
@@ -158,7 +164,14 @@ async fn api_command_shape_parity(operation: &str) {
     api.running("s").await.unwrap();
     let invalid: Vec<Value> = if operation == "command" {
         let mut bodies = vec![json!({})];
-        for kind in [json!(""), json!(null), json!(0), json!(false), json!([]), json!({})] {
+        for kind in [
+            json!(""),
+            json!(null),
+            json!(0),
+            json!(false),
+            json!([]),
+            json!({}),
+        ] {
             let mut body = Map::new();
             body.insert("type".into(), kind);
             bodies.push(Value::Object(body));
@@ -182,11 +195,7 @@ async fn api_command_shape_parity(operation: &str) {
         for id in ["s", "missing"] {
             let response = api
                 .client
-                .request_status(
-                    &format!("/sessions/{id}/{operation}"),
-                    Some(&body),
-                    400,
-                )
+                .request_status(&format!("/sessions/{id}/{operation}"), Some(&body), 400)
                 .await
                 .expect("a refusal");
             assert_eq!(response, json!({ "error": { "code": "schema" } }));
@@ -269,7 +278,9 @@ async fn api_command_no_allowlist_file_guards_defaults_or_automatic_proof_reques
         assert_eq!(recorded(&last.1), command);
     }
     assert_eq!(port.commands().len(), 6);
-    for route in ["send", "cancel", "model", "settings", "reload", "register", "delete"] {
+    for route in [
+        "send", "cancel", "model", "settings", "reload", "register", "delete",
+    ] {
         let response = api
             .client
             .request_status(&format!("/sessions/s/{route}"), Some(&json!({})), 404)
@@ -297,8 +308,10 @@ async fn api_command_delayed_concurrent_requests_resolve_independently() {
                 started.resolve(());
                 return Ok(Some(first.wait().await));
             }
-            Ok(Some(json!({ "type": "response", "id": "second", "command": command.0["type"],
-                "success": true, "data": { "disposition": "queued" } })))
+            Ok(Some(
+                json!({ "type": "response", "id": "second", "command": command.0["type"],
+                "success": true, "data": { "disposition": "queued" } }),
+            ))
         })
     });
     let client = api.client.clone();
@@ -322,9 +335,14 @@ async fn api_command_delayed_concurrent_requests_resolve_independently() {
         .await
         .unwrap();
     assert_eq!(second["id"], json!("second"));
-    assert!(!compact.is_finished(), "the compact command is still pending");
-    first.resolve(json!({ "type": "response", "id": "first", "command": "compact",
-        "success": true, "data": { "summary": "done" } }));
+    assert!(
+        !compact.is_finished(),
+        "the compact command is still pending"
+    );
+    first.resolve(
+        json!({ "type": "response", "id": "first", "command": "compact",
+        "success": true, "data": { "summary": "done" } }),
+    );
     assert_eq!(compact.await.unwrap()["id"], json!("first"));
     api.close().await;
 }

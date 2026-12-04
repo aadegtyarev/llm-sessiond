@@ -314,17 +314,9 @@ impl EventStream {
     /// The body of a chunked answer, without the chunk headers.
     fn decode_chunks(&mut self) -> Vec<u8> {
         let mut decoded = Vec::new();
-        loop {
-            let Some(position) = find(&self.buffer, b"\r\n") else {
-                break;
-            };
+        while let Some(position) = find(&self.buffer, b"\r\n") {
             let line = String::from_utf8_lossy(&self.buffer[..position]).into_owned();
-            let size = line
-                .split(';')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
+            let size = line.split(';').next().unwrap_or_default().trim().to_owned();
             let Ok(size) = usize::from_str_radix(&size, 16) else {
                 break;
             };
@@ -557,10 +549,7 @@ struct ChunkedDecoder {
 impl ChunkedDecoder {
     fn decode(&mut self) -> Vec<u8> {
         let mut decoded = Vec::new();
-        loop {
-            let Some(position) = find(&self.buffer, b"\r\n") else {
-                break;
-            };
+        while let Some(position) = find(&self.buffer, b"\r\n") {
             let line = String::from_utf8_lossy(&self.buffer[..position]).into_owned();
             let size = line.split(';').next().unwrap_or_default().trim().to_owned();
             let Ok(size) = usize::from_str_radix(&size, 16) else {
