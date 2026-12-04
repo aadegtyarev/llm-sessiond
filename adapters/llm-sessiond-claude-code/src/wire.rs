@@ -7,7 +7,7 @@ use llm_sessiond_api::NativeCommand;
 use llm_sessiond_core::{CoreError, CoreErrorCode};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::{Mutex as AsyncMutex, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
 use uuid::Uuid;
 
 /// A decoded JSONL record: always a plain JSON object (the TS `NativeRecord`).
@@ -29,18 +29,51 @@ pub fn create_claude_wire<R, W>(
     writer: W,
     event: impl Fn(&RecordValue) + Send + Sync + 'static,
     lost: impl Fn() + Send + Sync + 'static,
-) -> Arc<ClaudeWire<R, W>> {
+) -> Arc<ClaudeWire<R, W>>
+where
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    let state = Arc::new(Mutex::new(WireState {
+        broken: false,
+        broken_signal: watch::channel(false).0,
+        decoder: Decoder::default(),
+        buffer: String::new(),
+        pending: HashMap::new(),
+    }));
+    let lost = Arc::new(lost);
+    let writer = Arc::new(AsyncMutex::new(Some(writer)));
+    // The frames are queued in the order of the commands and handed to the pipe by one task, so
+    // the native channel sees them in that order.
+    let (writes, mut queued) = mpsc::unbounded_channel::<WriteJob>();
+    tokio::spawn({
+        let writer = Arc::clone(&writer);
+        let state = Arc::clone(&state);
+        let lost = Arc::clone(&lost);
+        async move {
+            while let Some(job) = queued.recv().await {
+                let result = {
+                    let mut slot = writer.lock().await;
+                    match slot.as_mut() {
+                        Some(writer) => write_frame(writer, &job.line).await,
+                        None => Err(()),
+                    }
+                };
+                if result.is_err() {
+                    fail_wire(&state, &*lost);
+                }
+                if let Some(done) = job.done {
+                    let _ = done.send(result);
+                }
+            }
+        }
+    });
     Arc::new(ClaudeWire {
         reader: AsyncMutex::new(reader),
-        writer: Arc::new(AsyncMutex::new(Some(writer))),
-        state: Arc::new(Mutex::new(WireState {
-            broken: false,
-            decoder: Decoder::default(),
-            buffer: String::new(),
-            pending: HashMap::new(),
-        })),
+        writer,
+        writes,
+        state,
         event: Arc::new(event),
-        lost: Arc::new(lost),
+        lost,
     })
 }
 
@@ -49,15 +82,27 @@ pub fn create_claude_wire<R, W>(
 /// stdin.
 pub struct ClaudeWire<R, W> {
     reader: AsyncMutex<R>,
-    /// `None` once a stop closed stdin.
+    /// The pipe of the child; `None` once a stop closed stdin.
     writer: Arc<AsyncMutex<Option<W>>>,
+    /// The frames to write, in the order of the commands.
+    writes: mpsc::UnboundedSender<WriteJob>,
     state: Arc<Mutex<WireState>>,
     event: Arc<dyn Fn(&RecordValue) + Send + Sync>,
     lost: Arc<dyn Fn() + Send + Sync>,
 }
 
+/// One frame to write: the local write of the TS stream, and the result of the commands that
+/// await it.
+struct WriteJob {
+    line: String,
+    done: Option<oneshot::Sender<Result<(), ()>>>,
+}
+
 struct WireState {
     broken: bool,
+    /// The channel break, as a signal for the local writes in flight: a broken channel resolves
+    /// them with the unknown outcome, even while their write is not finished.
+    broken_signal: watch::Sender<bool>,
     /// The fatal streaming UTF-8 decoder of the TS wire.
     decoder: Decoder,
     /// The decoded text of the frame that is not complete yet.
@@ -242,9 +287,12 @@ impl<R: AsyncRead + Unpin + Send + 'static, W: AsyncWrite + Unpin + Send + 'stat
             // write is not lost.
             state.pending.insert(id, finish);
         }
-        // The write is not awaited: the answer resolves the command, the write only reports the
-        // loss of the channel.
-        self.spawn_write(line);
+        // The write is not awaited: the native answer resolves the command, the write only
+        // reports the loss of the channel.
+        if self.queue(line, None).is_err() {
+            // The writer is gone: the channel is lost.
+            self.fail();
+        }
         Ok(settled.await.ok().flatten())
     }
 
@@ -258,80 +306,54 @@ impl<R: AsyncRead + Unpin + Send + 'static, W: AsyncWrite + Unpin + Send + 'stat
         self.locked().broken
     }
 
-    /// `child.stdin.end()`: closes the pipe once no write is in flight; every later write fails.
+    /// `child.stdin.end()`: closes the pipe; every later write fails.
     pub async fn close_stdin(&self) {
         self.writer.lock().await.take();
     }
 
     /// One JSON line on stdin: the write callback and its `drain` are one `write_all` and one
-    /// `flush`, so a frame is written once tokio accepted all of it; writes never interleave.
+    /// `flush`, so a frame counts as written once tokio accepted all of it. A channel that breaks
+    /// while the write is in flight ends the write with the unknown outcome.
     async fn write_line(&self, line: &str) -> Result<(), ()> {
         if self.broken() {
             return Err(());
         }
-        let result = {
-            let mut slot = self.writer.lock().await;
-            match slot.as_mut() {
-                Some(writer) => write_frame(writer, line).await,
-                None => Err(()),
-            }
-        };
-        if result.is_err() {
+        let (done, mut result) = oneshot::channel();
+        let mut broken = self.locked().broken_signal.subscribe();
+        if self.queue(line.to_owned(), Some(done)).is_err() {
             self.fail();
             return Err(());
         }
-        if self.broken() {
-            return Err(());
+        tokio::select! {
+            result = &mut result => match result {
+                Ok(result) => {
+                    if result.is_err() || self.broken() {
+                        return Err(());
+                    }
+                    Ok(())
+                }
+                Err(_) => {
+                    self.fail();
+                    Err(())
+                }
+            },
+            // The channel broke before the write finished.
+            _ = broken.wait_for(|broken| *broken) => Err(()),
         }
-        Ok(())
     }
 
-    /// The same write, on its own task: the TS `void writeLine(line)` keeps writing after the
-    /// command was answered.
-    fn spawn_write(&self, line: String) {
-        let writer = Arc::clone(&self.writer);
-        let state = Arc::clone(&self.state);
-        let lost = Arc::clone(&self.lost);
-        tokio::spawn(async move {
-            let result = {
-                let mut slot = writer.lock().await;
-                match slot.as_mut() {
-                    Some(writer) => write_frame(writer, &line).await,
-                    None => Err(()),
-                }
-            };
-            if result.is_err() {
-                fail_wire(&state, &*lost);
-            }
-        });
+    /// Hands the frame to the writer task, in the order of the commands.
+    fn queue(
+        &self,
+        line: String,
+        done: Option<oneshot::Sender<Result<(), ()>>>,
+    ) -> Result<(), mpsc::error::SendError<WriteJob>> {
+        self.writes.send(WriteJob { line, done })
     }
 
     fn locked(&self) -> MutexGuard<'_, WireState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
-}
-
-/// `child.stdin.write(line, callback)` and its `drain`: both must complete before the frame
-/// counts as written.
-async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, line: &str) -> Result<(), ()> {
-    writer.write_all(line.as_bytes()).await.map_err(|_| ())?;
-    writer.flush().await.map_err(|_| ())
-}
-
-/// The channel break of the TS `fail()`: the pending commands resolve with `None`, then `lost`.
-fn fail_wire(state: &Mutex<WireState>, lost: &dyn Fn()) {
-    let pending = {
-        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.broken {
-            return;
-        }
-        state.broken = true;
-        std::mem::take(&mut state.pending)
-    };
-    for (_, finish) in pending {
-        let _ = finish.send(None);
-    }
-    lost();
 }
 
 impl WireState {
@@ -382,6 +404,30 @@ impl WireState {
         events.push(record.clone());
         Frame::Ok
     }
+}
+
+/// `child.stdin.write(line, callback)` and its `drain`: both must complete before the frame
+/// counts as written.
+async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, line: &str) -> Result<(), ()> {
+    writer.write_all(line.as_bytes()).await.map_err(|_| ())?;
+    writer.flush().await.map_err(|_| ())
+}
+
+/// The channel break of the TS `fail()`: the pending commands resolve with `None`, then `lost`.
+fn fail_wire(state: &Mutex<WireState>, lost: &dyn Fn()) {
+    let pending = {
+        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.broken {
+            return;
+        }
+        state.broken = true;
+        state.broken_signal.send_replace(true);
+        std::mem::take(&mut state.pending)
+    };
+    for (_, finish) in pending {
+        let _ = finish.send(None);
+    }
+    lost();
 }
 
 /// `encode(record)`: a JSON line, or the TS `harness-rejected` of a value that cannot be
