@@ -9,4 +9,6 @@ pub use deferred::{Deferred, deferred};
 pub use fake_port::{CommandHook, FakePort, PortFuture, ReplyHook, StartHook, StopHook, fake_port};
 pub use fixture_health::{FixtureHealth, fixture_health};
 pub use helpers::{Running, command, event_recorder, rejects_code, running, running_with, view};
-pub use http_client::{ApiClient, ClientError, EventStream, HttpResponse, RequestSpec, SseEvent};
+pub use http_client::{
+    ApiClient, ClientError, EventStream, HttpResponse, RawStream, RequestSpec, SseEvent,
+};
