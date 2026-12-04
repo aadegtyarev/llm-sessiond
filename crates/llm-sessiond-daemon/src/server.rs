@@ -183,7 +183,7 @@ pub async fn listen_daemon(
     })
 }
 
-/// The connections that are still running.
+/// One connection that is still running.
 ///
 /// The count is released by `Drop`, not by the end of the connection: a connection that unwinds
 /// still counts down, so a panic can never wedge the `closed` of the daemon.

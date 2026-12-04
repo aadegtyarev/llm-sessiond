@@ -83,9 +83,9 @@ impl PiExit {
         let watched = Arc::clone(&exit);
         tokio::spawn(async move {
             let mut terminate = watched.terminate.subscribe();
-            // `wait_for` resolves at once once the value is set, so the branch is taken once and
-            // then disabled; without the guard it would fire again on every iteration of the loop
-            // until the child is reaped. Not validated on Windows.
+            // `wait_for` resolves immediately once the value is set, so the branch is taken once
+            // and then disabled; without the guard it would fire again on every iteration of the
+            // loop until the child is reaped. Not validated on Windows.
             let mut killed = false;
             loop {
                 tokio::select! {
