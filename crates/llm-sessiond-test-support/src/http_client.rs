@@ -283,25 +283,32 @@ impl EventStream {
     pub fn close(self) {}
 
     async fn read_more(&mut self) -> Result<(), ClientError> {
-        let mut chunk = [0u8; 8192];
-        match self.stream.read(&mut chunk).await {
-            Ok(0) => {
-                self.ended = true;
+        loop {
+            let decoded = if self.chunked {
+                self.decode_chunks()
+            } else {
+                std::mem::take(&mut self.buffer)
+            };
+            if !decoded.is_empty() {
+                self.text.push_str(&String::from_utf8_lossy(&decoded));
+                self.collect();
+                return Ok(());
             }
-            Ok(read) => self.buffer.extend_from_slice(&chunk[..read]),
-            Err(error) => {
-                self.failure = Some(error.to_string());
-                self.ended = true;
+            // Nothing complete yet: the wire has to deliver more.
+            let mut chunk = [0u8; 8192];
+            match self.stream.read(&mut chunk).await {
+                Ok(0) => {
+                    self.ended = true;
+                    return Ok(());
+                }
+                Ok(read) => self.buffer.extend_from_slice(&chunk[..read]),
+                Err(error) => {
+                    self.failure = Some(error.to_string());
+                    self.ended = true;
+                    return Ok(());
+                }
             }
         }
-        let decoded = if self.chunked {
-            self.decode_chunks()
-        } else {
-            std::mem::take(&mut self.buffer)
-        };
-        self.text.push_str(&String::from_utf8_lossy(&decoded));
-        self.collect();
-        Ok(())
     }
 
     /// The body of a chunked answer, without the chunk headers.
