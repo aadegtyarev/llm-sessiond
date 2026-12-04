@@ -137,7 +137,11 @@ async fn lifecycle_stop_start_ack(outcome: PortOutcome, ack_first: bool) {
     };
     let started = if ack_first {
         start.resolve(PortOutcome::Confirmed);
-        Some(starting.take().unwrap().await.unwrap())
+        // TS: `assert.equal((await starting).status, 'starting')`. The ACK alone leaves the
+        // session starting while the stop is in flight.
+        let view = starting.take().unwrap().await.unwrap();
+        assert_eq!(view.status, SessionStatus::Starting);
+        Some(view)
     } else {
         None
     };
