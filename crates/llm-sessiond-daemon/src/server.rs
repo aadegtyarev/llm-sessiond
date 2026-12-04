@@ -426,18 +426,36 @@ impl Stream for SseBody {
         if this.failed {
             return Poll::Ready(None);
         }
-        if this.entry.queue.state() == StreamState::Aborted {
-            this.failed = true;
-            return Poll::Ready(Some(Err(std::io::Error::other(
-                "the event stream overflowed",
-            ))));
+        // An ended stream drops the frames that are still queued, like the TS writer, and an
+        // overflowed one aborts its connection.
+        match this.entry.queue.state() {
+            StreamState::Open => {}
+            StreamState::Ended => {
+                this.failed = true;
+                return Poll::Ready(None);
+            }
+            StreamState::Aborted => {
+                this.failed = true;
+                return Poll::Ready(Some(Err(std::io::Error::other(
+                    "the event stream overflowed",
+                ))));
+            }
         }
         match Stream::poll_next(Pin::new(&mut this.inner), cx) {
             Poll::Ready(Some(frame)) => {
                 this.entry.queue.release(frame.len());
                 Poll::Ready(Some(Ok(Frame::data(frame))))
             }
-            Poll::Ready(None) => Poll::Ready(None),
+            // The queue ended while the body waited for a frame.
+            Poll::Ready(None) => {
+                this.failed = true;
+                match this.entry.queue.state() {
+                    StreamState::Aborted => Poll::Ready(Some(Err(std::io::Error::other(
+                        "the event stream overflowed",
+                    )))),
+                    _ => Poll::Ready(None),
+                }
+            }
             Poll::Pending => Poll::Pending,
         }
     }

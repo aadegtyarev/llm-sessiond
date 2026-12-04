@@ -4,7 +4,7 @@
 //! queue that would exceed its limits closes its stream instead of dropping a frame silently.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use bytes::Bytes;
 use tokio::sync::mpsc;
@@ -42,7 +42,8 @@ pub enum StreamEnd {
 /// The frames wait here until the body of the response takes them; the byte budget of the
 /// queued frames is given back as the body takes them.
 pub struct StreamQueue {
-    sender: mpsc::Sender<Bytes>,
+    /// The sending half; closing the stream drops it, so the body is woken and ends at once.
+    sender: Mutex<Option<mpsc::Sender<Bytes>>>,
     queued_bytes: Arc<AtomicUsize>,
     closed: Arc<AtomicBool>,
     state: Arc<AtomicU8>,
@@ -58,7 +59,7 @@ impl StreamQueue {
         let (sender, receiver) = mpsc::channel(capacity);
         (
             Arc::new(StreamQueue {
-                sender,
+                sender: Mutex::new(Some(sender)),
                 queued_bytes: Arc::new(AtomicUsize::new(0)),
                 closed: Arc::new(AtomicBool::new(false)),
                 state: Arc::new(AtomicU8::new(OPEN)),
@@ -81,13 +82,18 @@ impl StreamQueue {
             self.close(StreamEnd::Overflow);
             return;
         }
-        match self.sender.try_send(frame) {
-            Ok(()) => {}
-            Err(mpsc::error::TrySendError::Full(_)) => {
+        // The lock is released before the stream is closed: `close` takes it again.
+        let outcome = self
+            .locked()
+            .as_ref()
+            .map(|sender| sender.try_send(frame));
+        match outcome {
+            Some(Ok(())) => {}
+            Some(Err(mpsc::error::TrySendError::Full(_))) => {
                 self.queued_bytes.fetch_sub(size, Ordering::SeqCst);
                 self.close(StreamEnd::Overflow);
             }
-            Err(mpsc::error::TrySendError::Closed(_)) => {
+            Some(Err(mpsc::error::TrySendError::Closed(_))) | None => {
                 self.queued_bytes.fetch_sub(size, Ordering::SeqCst);
                 self.close(StreamEnd::Ended);
             }
@@ -107,7 +113,14 @@ impl StreamQueue {
             Ordering::SeqCst,
         );
         self.queued_bytes.store(0, Ordering::SeqCst);
+        // The queued frames are lost, like `queue.length = 0` of the TS writer, and the body of
+        // the response is woken to end the stream.
+        *self.locked() = None;
         (self.on_close)(reason);
+    }
+
+    fn locked(&self) -> std::sync::MutexGuard<'_, Option<mpsc::Sender<Bytes>>> {
+        self.sender.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn closed(&self) -> bool {
