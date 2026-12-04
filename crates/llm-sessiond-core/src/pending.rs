@@ -16,6 +16,17 @@ pub enum Pending<T> {
     Shared(watch::Receiver<Option<T>>),
 }
 
+/// The variant only: the value is produced by `wait`, the task by the runtime.
+impl<T> std::fmt::Debug for Pending<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Pending::Resolved(_) => f.write_str("Pending::Resolved(..)"),
+            Pending::Spawned(_) => f.write_str("Pending::Spawned(..)"),
+            Pending::Shared(_) => f.write_str("Pending::Shared(..)"),
+        }
+    }
+}
+
 impl<T: Clone + Send + Sync + 'static> Pending<T> {
     pub async fn wait(self) -> T {
         match self {
