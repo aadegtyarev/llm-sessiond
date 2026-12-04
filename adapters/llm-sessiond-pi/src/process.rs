@@ -63,6 +63,8 @@ pub fn launch_pi(config: &PiLaunch) -> io::Result<PiProcess> {
 /// stop sequence. EOF, a delivered signal or an elapsed deadline never prove an exit; only the
 /// watcher does.
 pub struct PiExit {
+    /// The id tokio reported for the child; the target of the signal on unix.
+    #[cfg(unix)]
     pid: u32,
     /// Set to `true` by the watcher, once.
     exited: watch::Sender<bool>,
@@ -73,6 +75,7 @@ pub struct PiExit {
 impl PiExit {
     fn track(mut child: Child) -> Arc<Self> {
         let exit = Arc::new(PiExit {
+            #[cfg(unix)]
             pid: child.id().expect("a spawned child has an id"),
             exited: watch::channel(false).0,
             terminate: watch::channel(false).0,
