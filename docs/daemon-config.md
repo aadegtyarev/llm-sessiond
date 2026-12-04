@@ -41,4 +41,4 @@ Transport flags добавляет [Pi](contracts/surfaces/pi-text-harness.md) �
 
 При `port:0` возьмите фактический `listening.port`; клиенту нужен `--port ACTUAL_PORT`, автоматического discovery нет. Ошибки startup выводятся как `daemon startup failed`, без config/private причины.
 
-Источник схемы: [config.rs](../crates/llm-sessiond-api/src/config.rs), выбор: [harness_registry.rs](../crates/llm-sessiond-core/src/harness_registry.rs). [Границы безопасности](safety-and-validation.md).
+Источник схемы: [config.rs](../crates/llm-sessiond-api/src/config.rs), выбор: [main.rs](../crates/llm-sessiond/src/main.rs). [Границы безопасности](safety-and-validation.md).

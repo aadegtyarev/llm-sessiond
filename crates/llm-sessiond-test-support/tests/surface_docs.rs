@@ -151,7 +151,7 @@ fn surface_docs_guard_accepts_current_links() {
 
 #[test]
 fn surface_docs_guard_accepts_current_compatibility() {
-    let text = "Native Pi 1.5; current code revision abc1234; Node 24.";
+    let text = "Native Pi 1.5; current code revision abc1234; Rust 1.100.";
     let violations = surface_violations(text, &|target: &Path| target.is_file());
     assert!(violations.is_empty(), "{violations:?}");
 }
