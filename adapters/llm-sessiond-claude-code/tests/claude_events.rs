@@ -407,3 +407,25 @@ fabricated_cases! {
     claude_events_no_fabricated_tool_phase_for_a_thinking_block =>
         json!({ "type": "thinking", "thinking": "not display" }),
 }
+
+/// `Map<number, …>`: the block index is the number, so `4` and `4.0` are one assembly.
+#[tokio::test(flavor = "current_thread")]
+async fn claude_events_a_numeric_block_index_assembles_4_and_4_0_as_one_block() {
+    let (f, seen) = display();
+    f.event(&stream(json!({ "type": "content_block_start", "index": 4,
+        "content_block": { "type": "tool_use", "id": "native-tool", "name": "Read",
+            "input": {} } })));
+    f.event(&stream(json!({ "type": "content_block_delta", "index": 4.0,
+        "delta": { "type": "input_json_delta", "partial_json": "{\"paths\":[\"one\"]}" } })));
+    assert_eq!(
+        recorded(&seen).last().cloned(),
+        Some(json!({ "type": "tool", "phase": "update", "toolCallId": "native-tool",
+            "toolName": "Read", "args": { "paths": ["one"] },
+            "partialResult": "{\"paths\":[\"one\"]}" }))
+    );
+    f.event(&stream(json!({ "type": "content_block_stop", "index": 4 })));
+    let before = recorded(&seen).len();
+    f.event(&stream(json!({ "type": "content_block_delta", "index": 4.0,
+        "delta": { "type": "input_json_delta", "partial_json": "{}" } })));
+    assert_eq!(recorded(&seen).len(), before);
+}

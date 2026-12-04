@@ -35,8 +35,20 @@ struct BlockState {
     json: String,
 }
 
-/// The block index of a native stream: the JSON number it was parsed from, as its own text.
-type BlockIndex = String;
+/// The block index of a native stream: the JSON number it was parsed from, as the bits of its
+/// `f64`. `4` and `4.0` are one key, and `-0.0` and `0.0` share one, like the JS SameValueZero
+/// of the `Map<number, …>`.
+type BlockIndex = u64;
+
+/// The key of a native block index; `None` where TS `typeof index !== 'number'`.
+fn block_index(value: &Value) -> Option<BlockIndex> {
+    let number = value.as_f64()?;
+    Some(if number == 0.0 {
+        0.0f64.to_bits()
+    } else {
+        number.to_bits()
+    })
+}
 
 /// `createClaudeEvents(emit)`: the events of one native stream. The emitter runs without the
 /// state lock, so a subscriber may publish back into the core.
@@ -137,8 +149,7 @@ impl EventsState {
         }
         let Some(index) = stream
             .and_then(|stream| stream.get("index"))
-            .filter(|index| index.is_number())
-            .map(|index| index.to_string())
+            .and_then(block_index)
         else {
             return;
         };
@@ -158,7 +169,7 @@ impl EventsState {
             if let (true, Some(block)) = (usable, block) {
                 self.tool_use(&Value::Object(block.clone()), out);
                 self.assemblies.entry(parent.clone()).or_default().insert(
-                    index.clone(),
+                    index,
                     BlockState {
                         id: block["id"].as_str().unwrap_or_default().to_owned(),
                         json: String::new(),
