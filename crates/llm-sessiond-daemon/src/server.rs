@@ -35,7 +35,8 @@ use crate::stream::{STREAM_CLIENTS, STREAM_FRAMES, StreamEnd, StreamQueue};
 /// The body of an answer: a JSON document or the frames of an event stream.
 type ResponseBody = BoxBody<Bytes, std::io::Error>;
 
-/// The whole request, headers and body, is read within this deadline.
+/// The deadline of the body of a request. The head is read by hyper within
+/// [`HEADER_READ_TIMEOUT`]; the route itself is not a deadline, like the TS `requestTimeout`.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// The size of the header block hyper reads.
 const MAX_HEADER_SIZE: usize = 8192;
@@ -129,6 +130,8 @@ pub async fn listen_daemon(
             return Err(DaemonError::Bind(error));
         }
     };
+    // A bound listener always reports its address, so this failure cannot happen; the TS
+    // `invalid address` path after the bind, which shuts the Core down, has no counterpart here.
     let address = listener.local_addr().map_err(DaemonError::Bind)?;
     let (stop, stop_receiver) = watch::channel(false);
     let (closed, _) = watch::channel(false);
@@ -158,10 +161,13 @@ pub async fn listen_daemon(
                         tokio::time::sleep(Duration::from_millis(1)).await;
                         continue;
                     };
-                    accepting.live.fetch_add(1, Ordering::SeqCst);
                     let context = Arc::clone(&accepting);
+                    // The guard is counted from here and released even when the connection
+                    // unwinds, so a panic can never leave the daemon waiting for it.
+                    let live = LiveGuard::new(Arc::clone(&accepting));
                     tokio::spawn(async move {
                         serve_connection(stream, context).await;
+                        drop(live);
                     });
                 }
             }
@@ -175,6 +181,28 @@ pub async fn listen_daemon(
         port: address.port(),
         context,
     })
+}
+
+/// One connection that is still running.
+///
+/// The count is released by `Drop`, not by the end of the connection: a connection that unwinds
+/// still counts down, so a panic can never wedge the `closed` of the daemon.
+struct LiveGuard {
+    context: Arc<ServerContext>,
+}
+
+impl LiveGuard {
+    fn new(context: Arc<ServerContext>) -> Self {
+        context.live.fetch_add(1, Ordering::SeqCst);
+        LiveGuard { context }
+    }
+}
+
+impl Drop for LiveGuard {
+    fn drop(&mut self) {
+        self.context.live.fetch_sub(1, Ordering::SeqCst);
+        self.context.maybe_closed();
+    }
 }
 
 /// What the connections of one daemon share.
@@ -258,19 +286,21 @@ async fn serve_connection(stream: TcpStream, context: Arc<ServerContext>) {
         // A stream that overflowed aborts its connection: the frames it lost are lost.
         _ = cancel_receiver.changed() => {}
     }
-    context.live.fetch_sub(1, Ordering::SeqCst);
-    context.maybe_closed();
 }
 
-/// The whole request is answered within the request timeout.
+/// The request is answered without a deadline of its own: the receipt of the head and of the
+/// body is what the timeouts cover, not the route.
+///
+/// The pipeline runs as its own task, so a handler that panics is an internal error of that one
+/// request, like the unknown exception of the TS `catch`, instead of the end of the connection.
 async fn handle(
     request: Request<Incoming>,
     context: Arc<ServerContext>,
     cancel: watch::Sender<bool>,
 ) -> Response<ResponseBody> {
-    match tokio::time::timeout(REQUEST_TIMEOUT, respond(request, context, cancel)).await {
+    match tokio::spawn(respond(request, context, cancel)).await {
         Ok(response) => response,
-        Err(_) => bare(StatusCode::REQUEST_TIMEOUT),
+        Err(_) => error_response(500, "internal"),
     }
 }
 
@@ -306,12 +336,14 @@ async fn route_request(
         .path_and_query()
         .map(|target| target.as_str())
         .unwrap_or_default();
-    // A query, a fragment, an encoded path or an origin is not a transport this daemon serves.
+    // A query, an encoded path, an absolute-form target or an origin is not a transport this
+    // daemon serves. The fragment is not checked: `http::Uri` drops it while parsing.
     if !target.starts_with('/')
         || target.contains('?')
-        || target.contains('#')
         || target.contains('%')
-        || parts.headers.contains_key("origin")
+        || parts.uri.scheme().is_some()
+        || parts.uri.authority().is_some()
+        || has_origin(&parts.headers)
     {
         return Err(ApiError {
             status: 400,
@@ -322,7 +354,15 @@ async fn route_request(
     if method != Method::GET && method != Method::POST {
         return Err(method_error());
     }
-    let value = request_body(&parts.headers, &method, body).await?;
+    // The body is the last part of the request the deadline covers: one that never arrives is
+    // answered with a bare 408, without draining it.
+    let value =
+        match tokio::time::timeout(REQUEST_TIMEOUT, request_body(&parts.headers, &method, body))
+            .await
+        {
+            Ok(value) => value?,
+            Err(_) => return Ok(bare(StatusCode::REQUEST_TIMEOUT)),
+        };
     if context.shutdown_started.load(Ordering::SeqCst) {
         return Err(closed_error());
     }
@@ -401,6 +441,7 @@ fn open_event_stream(
         .header("Content-Type", "text/event-stream")
         .header("Cache-Control", "no-store")
         .header("X-Content-Type-Options", "nosniff")
+        .header("Connection", "close")
         .body(StreamBody::new(body).boxed())
         .expect("a valid event stream response")
 }
@@ -444,6 +485,9 @@ impl Drop for SseBody {
 }
 
 /// The JSON answer of a successful request.
+///
+/// Every answer closes its connection: keep-alive is off, and hyper does not write the header
+/// itself, so a pooling client must not reuse a socket the daemon is about to close.
 fn json_response<T: Serialize>(status: StatusCode, value: &T) -> Response<ResponseBody> {
     let body = serde_json::to_string(value).expect("a serializable answer");
     Response::builder()
@@ -451,6 +495,7 @@ fn json_response<T: Serialize>(status: StatusCode, value: &T) -> Response<Respon
         .header("Content-Type", "application/json")
         .header("Cache-Control", "no-store")
         .header("X-Content-Type-Options", "nosniff")
+        .header("Connection", "close")
         .body(document(body))
         .expect("a valid JSON response")
 }
@@ -499,6 +544,15 @@ async fn drain(body: &mut Incoming) {
         }
     })
     .await;
+}
+
+/// `request.headers.origin` of TS is falsy when the header is empty: an empty `Origin:` is not a
+/// refusal, any other value is.
+fn has_origin(headers: &hyper::HeaderMap) -> bool {
+    headers
+        .get_all("origin")
+        .iter()
+        .any(|value| !value.is_empty())
 }
 
 fn closed_error() -> ApiError {

@@ -143,8 +143,17 @@ async fn api_shutdown_state_public_close_and_http_shutdown_share_one_pending_cle
     let client = api.client.clone();
     let shutdown = tokio::spawn(async move { client.request("/shutdown", Some(&json!({}))).await });
     entered.wait().await;
-    let first = api.daemon.close();
-    let second = api.daemon.close();
+    // `Daemon::close` is an async fn, so calling it runs nothing: both closes are polled once
+    // here, while the port stop of the one pass is still pending, which is where the TS case
+    // asserts that no second pass was started.
+    let mut first = Box::pin(api.daemon.close());
+    let mut second = Box::pin(api.daemon.close());
+    tokio::select! {
+        biased;
+        result = &mut first => panic!("the first close finished before the port cleanup: {result:?}"),
+        result = &mut second => panic!("the second close finished before the port cleanup: {result:?}"),
+        _ = entered.wait() => {}
+    }
     assert_eq!(port.stops(), ["s"]);
     gate.resolve(PortOutcome::Confirmed);
     let summary = json!({

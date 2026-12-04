@@ -205,3 +205,71 @@ raw_cases! {
     api_admission_raw_chunked_oversize => "chunked-oversize",
     api_admission_raw_invalid_utf8 => "invalid-utf8",
 }
+
+/// An absolute-form target names its own scheme and authority: it is not the transport of the
+/// local API, and the fragment is gone from `http::Uri` before the daemon sees the target.
+#[tokio::test(flavor = "current_thread")]
+async fn api_admission_refuses_an_absolute_form_target() {
+    let api = ApiFixture::start(fake_port() as Arc<dyn HarnessPort>).await;
+    for target in [
+        format!("http://127.0.0.1:{}/sessions", api.client.port()),
+        "http://example.test/sessions".to_owned(),
+    ] {
+        let spec = api.client.authorized(RequestSpec::get(&target));
+        let response = api.client.send(&spec).await.expect("an answer");
+        assert_eq!(response.status, 400, "for {target}");
+        assert_eq!(
+            answer(response).await,
+            json!({ "error": { "code": "transport" } })
+        );
+    }
+    assert_eq!(
+        api.client.request("/sessions", None).await.unwrap(),
+        json!([])
+    );
+    api.close().await;
+}
+
+/// `request.headers.origin` is falsy when the header is empty, so only a non-empty origin is a
+/// refusal.
+#[tokio::test(flavor = "current_thread")]
+async fn api_admission_treats_an_empty_origin_as_absent() {
+    let api = ApiFixture::start(fake_port() as Arc<dyn HarnessPort>).await;
+    let spec = api
+        .client
+        .authorized(RequestSpec::get("/sessions"))
+        .with_header("Origin", "");
+    let response = api.client.send(&spec).await.expect("an answer");
+    assert_eq!(response.status, 200);
+    assert_eq!(answer(response).await, json!([]));
+    let spec = api
+        .client
+        .authorized(RequestSpec::get("/sessions"))
+        .with_header("Origin", "http://example.test");
+    let response = api.client.send(&spec).await.expect("an answer");
+    assert_eq!(response.status, 400);
+    assert_eq!(
+        answer(response).await,
+        json!({ "error": { "code": "transport" } })
+    );
+    api.close().await;
+}
+
+/// Keep-alive is off and hyper does not write the header itself: every answer, a successful one
+/// included, closes its connection.
+#[tokio::test(flavor = "current_thread")]
+async fn api_admission_closes_the_connection_of_a_successful_answer() {
+    let api = ApiFixture::start(fake_port() as Arc<dyn HarnessPort>).await;
+    let spec = api.client.authorized(RequestSpec::get("/sessions"));
+    let response = api.client.send(&spec).await.expect("an answer");
+    assert_eq!(response.status, 200);
+    assert_eq!(response.header("connection"), Some("close"));
+    let spec = api
+        .client
+        .authorized(RequestSpec::post("/sessions"))
+        .with_json(&json!({ "sessionId": "s" }));
+    let response = api.client.send(&spec).await.expect("an answer");
+    assert_eq!(response.status, 200);
+    assert_eq!(response.header("connection"), Some("close"));
+    api.close().await;
+}
