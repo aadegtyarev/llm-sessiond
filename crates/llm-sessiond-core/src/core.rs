@@ -411,7 +411,9 @@ impl SessionCore {
         }
     }
 
-    /// Closes admission synchronously. Every call returns a handle to the one memoized result.
+    /// Closes admission synchronously; the single cleanup pass itself is deferred like the TS
+    /// microtask (`Promise.resolve().then(...)`): the task is spawned, not polled here. Every call
+    /// returns a handle to the one memoized result.
     pub fn shutdown(&self) -> Pending<ShutdownResult> {
         enum Memoized {
             Existing(watch::Receiver<Option<ShutdownResult>>),
@@ -447,7 +449,7 @@ impl SessionCore {
                 sessions,
             } => {
                 let shared = Arc::clone(&self.shared);
-                let _ = eager(async move {
+                tokio::spawn(async move {
                     let _ = sender.send(Some(harness_session::stop_all(shared, sessions).await));
                 });
                 Pending::Shared(receiver)
