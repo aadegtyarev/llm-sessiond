@@ -94,6 +94,10 @@ impl ClaudeExit {
         // The receiver exists before the task runs, so a signal sent in between is not lost.
         let mut terminate = watched.terminate.subscribe();
         tokio::spawn(async move {
+            // `wait_for` resolves immediately once the value is set, so the branch is taken once
+            // and then disabled; without the guard it would fire again on every iteration of the
+            // loop until the child is reaped. Not validated on Windows.
+            let mut killed = false;
             loop {
                 tokio::select! {
                     result = child.wait() => {
@@ -107,8 +111,12 @@ impl ClaudeExit {
                     // The value, not the change: a flag sent before this branch was first polled
                     // is already stored and must still kill the child. Only polled where
                     // `terminate` is sent; on unix the signal goes straight to the pid.
-                    _ = terminate.wait_for(|&terminate| terminate), if cfg!(windows) => {
+                    _ = async {
+                        // The borrow of the value ends with this statement.
+                        let _ = terminate.wait_for(|&terminate| terminate).await;
+                    }, if cfg!(windows) && !killed => {
                         let _ = child.start_kill();
+                        killed = true;
                     }
                 }
             }
@@ -174,6 +182,8 @@ impl ClaudeExit {
             return PortOutcome::Confirmed;
         }
         let Some(deadline) = deadline else {
+            // Unreachable through the harness, which clamps an unrepresentable deadline to about
+            // a millisecond: only a direct caller waits for the observed exit forever.
             observed.await;
             return PortOutcome::Confirmed;
         };
