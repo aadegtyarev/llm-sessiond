@@ -11,7 +11,7 @@ publish = false
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time", "sync", "process", "signal"] }
+tokio = { version = "1", features = ["rt", "macros", "net", "io-std", "io-util", "time", "sync", "process", "signal"] }
 async-trait = "0.1"
 uuid = { version = "1", features = ["v4"] }
 libc = "0.2"
@@ -22,6 +22,8 @@ bytes = "1"
 tokio-stream = "0.1"
 llm-sessiond-api = { path = "crates/llm-sessiond-api" }
 llm-sessiond-core = { path = "crates/llm-sessiond-core" }
+llm-sessiond-daemon = { path = "crates/llm-sessiond-daemon" }
+llm-sessiond-client = { path = "crates/llm-sessiond-client" }
 llm-sessiond-test-support = { path = "crates/llm-sessiond-test-support" }
 llm-sessiond-pi = { path = "adapters/llm-sessiond-pi" }
 llm-sessiond-claude-code = { path = "adapters/llm-sessiond-claude-code" }

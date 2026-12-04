@@ -184,6 +184,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "llm-sessiond"
+version = "0.4.0"
+dependencies = [
+ "libc",
+ "llm-sessiond-api",
+ "llm-sessiond-claude-code",
+ "llm-sessiond-client",
+ "llm-sessiond-core",
+ "llm-sessiond-daemon",
+ "llm-sessiond-pi",
+ "llm-sessiond-test-support",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "llm-sessiond-api"
 version = "0.4.0"
 dependencies = [
