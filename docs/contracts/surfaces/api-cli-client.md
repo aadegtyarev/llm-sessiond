@@ -1,20 +1,18 @@
 # Командный API CLI клиент
 
-[api-cli.ts](../../../src/api-cli.ts) — Node.js 24 HTTP/SSE клиент для shell и автоматизации, не чат, TUI, SDK или launcher процессов. [Transport](../../../src/api-client.ts) обращается только к `127.0.0.1`. Клиент импортирует чистые validators, не runtime Core/daemon, SDK или test client.
+[`llm-sessiond client`](../../../crates/llm-sessiond-client/src/cli.rs) — HTTP/SSE клиент для shell и автоматизации, не чат, TUI, SDK или launcher процессов. [Transport](../../../crates/llm-sessiond-client/src/transport.rs) обращается только к `127.0.0.1`. Клиент использует чистые validators, не runtime Core/daemon, SDK или test client.
 
 [HTTP](../../api-reference.md), [config](../../daemon-config.md), [native payload/results](../../native-commands.md), [события](../../events.md), [безопасность и проверки](../../safety-and-validation.md) — обязательные части контракта. Start посылает HTTP-запрос; Native запускает daemon.
 
 ## Вызов
 
 ```text
-node src/api-cli.ts --config FILE [--port PORT] [--harness ID] OPERATION [SESSION_ID]
+llm-sessiond client --config FILE [--port PORT] [--harness ID] OPERATION [SESSION_ID]
 ```
 
 `--config` обязателен; `--harness` допустим только для create. Default — Pi; opaque ID модуля проверяет сервер. Флаги идут перед операцией в любом порядке, без повторов. Имя и непустое значение — отдельные argv; значение не начинается с `--`. Для такого имени файла используйте `./`. Неизвестный/повторный флаг, неверные аргументы/операция дают exit2. Флагов help/pretty/URL/host/token нет.
 
 Create, get, start, stop, command, compact, reply требуют SESSION_ID; list, shutdown, events — нет. После операции [допустимый ID](../../api-reference.md#сессии) всегда positional: даже `--port` остаётся ID, не произвольным URL/path.
-
-Альтернатива: `npm run --silent client -- …`; без silent npm banner не относится к stdout CLI. `npm start` запускает daemon.
 
 ## Вход
 

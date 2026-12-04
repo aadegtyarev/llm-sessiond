@@ -1,6 +1,6 @@
 # Локальные сессии Pi и Claude Code
 
-llm-sessiond позволяет внешнему клиенту создавать локальные сессии, передавать native команды и получать события через HTTP/JSON и SSE. В checkout есть командный клиент; импорт TypeScript внешнему потребителю не нужен.
+llm-sessiond позволяет внешнему клиенту создавать локальные сессии, передавать native команды и получать события через HTTP/JSON и SSE. В checkout есть командный клиент; импорт Rust-крейтов внешнему потребителю не нужен.
 
 ## Кто чем управляет
 
@@ -23,42 +23,23 @@ Daemon владеет локальным lifecycle и собственными c
 
 ## Подготовка и проверки
 
-Нужны Node.js **24.x** (проверено на 24.21.0) и npm. При первой подготовке checkout установите зависимости из lockfile:
+Нужны Docker (rootless или нет) и Rust **1.100** — версия закреплена в `rust-toolchain.toml`. Cargo на хосте не нужен: проверки и тесты идут в контейнере `rust:1.100-bookworm`.
 
 ```sh
-npm ci --ignore-scripts --no-audit --no-fund
+./check.sh
 ```
 
-Этот шаг требует npm registry. TypeScript 5.9.3 и @types/node 24.19.2 — локальные devDependencies; глобальный compiler не нужен. В подготовленном checkout:
-
-```sh
-npm run typecheck
-npm test
-npm run test:api-smoke
-```
-
-Typecheck выполняет `tsc --noEmit`. Node test runner использует type stripping без сборки; FakePort/Node fake children не запускают Native CLI или модели. [Проверенные платформы и пределы этих проверок](docs/safety-and-validation.md#проверки).
+`./check.sh` выполняет `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` и `cargo test --workspace`. Отдельный запуск — `./dev.sh <cargo args>`. FakePort/fake children не запускают Native CLI или модели. [Проверенные платформы и пределы этих проверок](docs/safety-and-validation.md#проверки).
 
 ## Минимальный сценарий
 
 Безопасный первый запуск использует **FakePort**, а не Pi/Claude. Он проверяет локальный путь response → stop → shutdown, не завершение модели:
 
 ```sh
-node --experimental-strip-types --input-type=module <<'JS'
-import assert from 'node:assert/strict';
-import { SessionCore } from './src/core.ts';
-import { FakePort } from './test/fake-port.ts';
-
-const core = new SessionCore(new FakePort());
-core.create('demo');
-assert.equal((await core.start('demo')).status, 'running');
-const response = await core.command('demo', { type: 'prompt', message: 'hello' });
-assert.equal(response.success, true);
-assert.equal((await core.stop('demo')).status, 'stopped');
-await core.shutdown();
-console.log('fake-port flow: response → stopped → shutdown');
-JS
+./dev.sh test -p llm-sessiond-core --test core_command
 ```
+
+Тест — [core_command](crates/llm-sessiond-core/tests/core_command.rs): Core с FakePort, без Native CLI и моделей.
 
 ## Перейти к Native сессии
 

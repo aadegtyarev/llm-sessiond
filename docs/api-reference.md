@@ -11,16 +11,7 @@ POST требует JSON object и `Content-Type: application/json`, допус�
 Чтение списка, config с фиксированным портом:
 
 ```sh
-node --input-type=module - /path/to/config.json <<'JS'
-import { readFileSync } from 'node:fs';
-const config = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-const { token } = config;
-const port = config.port ?? 3000;
-const r = await fetch(`http://127.0.0.1:${port}/sessions`, {
-  headers: { Authorization: `Bearer ${token}` },
-});
-console.log(r.status, await r.json());
-JS
+llm-sessiond client --config /path/to/config.json list
 ```
 
 ## Маршруты
@@ -66,4 +57,4 @@ Pi `success:false`/Claude control error — полный HTTP200 response. Reply
 
 ## Пределы
 
-Body ≤65536 bytes; headers ≤8192. Request timeout 15s, headers timeout 10s, не native response deadline. Malformed/oversize body отклоняется до Core. HTTP parser может закрыть канал или вернуть bare400/408 без JSON; transport failure не доказывает отсутствие command effect. Не повторяйте автоматически. [SSE limits](events.md#пределы), [transport](../src/daemon.ts), [schema](../src/daemon-schema.ts).
+Body ≤65536 bytes; headers ≤8192. Request timeout 15s, headers timeout 10s, не native response deadline. Malformed/oversize body отклоняется до Core. HTTP parser может закрыть канал или вернуть bare400/408 без JSON; transport failure не доказывает отсутствие command effect. Не повторяйте автоматически. [SSE limits](events.md#пределы), [transport](../crates/llm-sessiond-daemon/src/server.rs), [schema](../crates/llm-sessiond-api/src/schema.rs).
