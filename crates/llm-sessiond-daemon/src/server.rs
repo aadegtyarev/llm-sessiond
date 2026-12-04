@@ -35,7 +35,8 @@ use crate::stream::{STREAM_CLIENTS, STREAM_FRAMES, StreamEnd, StreamQueue};
 /// The body of an answer: a JSON document or the frames of an event stream.
 type ResponseBody = BoxBody<Bytes, std::io::Error>;
 
-/// The whole request, headers and body, is read within this deadline.
+/// The deadline of the body of a request. The head is read by hyper within
+/// [`HEADER_READ_TIMEOUT`]; the route itself is not a deadline, like the TS `requestTimeout`.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// The size of the header block hyper reads.
 const MAX_HEADER_SIZE: usize = 8192;
@@ -264,16 +265,14 @@ async fn serve_connection(stream: TcpStream, context: Arc<ServerContext>) {
     context.maybe_closed();
 }
 
-/// The whole request is answered within the request timeout.
+/// The request is answered without a deadline of its own: the receipt of the head and of the
+/// body is what the timeouts cover, not the route.
 async fn handle(
     request: Request<Incoming>,
     context: Arc<ServerContext>,
     cancel: watch::Sender<bool>,
 ) -> Response<ResponseBody> {
-    match tokio::time::timeout(REQUEST_TIMEOUT, respond(request, context, cancel)).await {
-        Ok(response) => response,
-        Err(_) => bare(StatusCode::REQUEST_TIMEOUT),
-    }
+    respond(request, context, cancel).await
 }
 
 /// The pipeline of one request.
@@ -326,7 +325,15 @@ async fn route_request(
     if method != Method::GET && method != Method::POST {
         return Err(method_error());
     }
-    let value = request_body(&parts.headers, &method, body).await?;
+    // The body is the last part of the request the deadline covers: one that never arrives is
+    // answered with a bare 408, without draining it.
+    let value =
+        match tokio::time::timeout(REQUEST_TIMEOUT, request_body(&parts.headers, &method, body))
+            .await
+        {
+            Ok(value) => value?,
+            Err(_) => return Ok(bare(StatusCode::REQUEST_TIMEOUT)),
+        };
     if context.shutdown_started.load(Ordering::SeqCst) {
         return Err(closed_error());
     }
