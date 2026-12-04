@@ -4,3 +4,6 @@
 //! [interaction_events] and [questions] whitelist what becomes display, and [harness] binds them
 //! into the port. Pi owns the history, settings and agent loop; nothing here mirrors them.
 
+pub mod process;
+
+pub use process::PiLaunch;
