@@ -1,0 +1,3 @@
+[toolchain]
+# Exact patch of the toolchain preinstalled in rust:1.100-bookworm; a partial "1.100" would make rustup download another one.
+channel = "1.100.0"

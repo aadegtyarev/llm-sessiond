@@ -1,16 +1,25 @@
 # События: подписка и интерпретация
 
-Здесь описаны события Native CLI и локальной сессии. Это наблюдения, не универсальный статус выполнения.
+События Native CLI и локальной сессии — наблюдения, не универсальный статус выполнения. Подписка открывается до start; кадры идут в SSE, CLI превращает их в NDJSON.
+
+```mermaid
+flowchart TD
+    N["Native CLI"] -->|"observations"| A["Adapter"]
+    A -->|"HarnessEvent"| C["SessionCore"]
+    C -->|"CoreEvent"| S["SSE core frame"]
+    S -->|"поток GET /events"| K["CLI клиент"]
+    K -->|"NDJSON event и data"| O["stdout"]
+```
 
 ## Подписка и разрыв
 
-Откройте authenticated GET `/events` **до start**. Подписка устанавливается до первого frame: `event: ready`, `data: {}`, пустая строка. Далее: `event: core`, `data: <CoreEvent JSON>`, пустая строка. Вопрос возможен до HTTP start response.
-
-[CLI events](contracts/surfaces/api-cli-client.md) выдаёт NDJSON `{event,data}`. Чистый EOF после ready на границе frame даёт exit0, не подтверждая завершение Native. Разрыв сокета или обрезанный frame дают exit1; записанный prefix сохраняется. Нет истории, SSE IDs, replay/resume или reconnect. Разрыв не отменяет команду и не останавливает сессию: проверьте get/list, при необходимости явно stop. Не повторяйте действия автоматически.
+- Откройте authenticated GET `/events` **до start**. Подписка устанавливается до первого frame: `event: ready`, `data: {}`, пустая строка. Далее `event: core`, `data: <CoreEvent JSON>`, пустая строка. Вопрос возможен до HTTP start response.
+- [CLI events](contracts/surfaces/api-cli-client.md#поток-и-ограничения) выдаёт NDJSON `{event,data}`: чистый EOF после ready на границе frame даёт exit0, не подтверждая завершение Native; разрыв сокета или обрезанный frame дают exit1, записанный prefix сохраняется.
+- Нет истории, SSE IDs, replay/resume или reconnect. Разрыв не отменяет команду и не останавливает сессию: проверьте get/list, при необходимости явно stop. Не повторяйте действия автоматически.
 
 ## Поля
 
-[CoreEvent](../src/types.ts): `session` содержит `session:SessionView`; остальные варианты — локальный `sessionId` и поля:
+[CoreEvent](../crates/llm-sessiond-core/src/types.rs): `session` содержит `session:SessionView`; остальные варианты — локальный `sessionId` и поля:
 
 | `type` | Поля |
 | --- | --- |
@@ -33,12 +42,11 @@ Claude публикует stream `text_delta`, не final assistant text. Tool I
 
 ## Маршрут и доставка
 
-Core задаёт внешний `sessionId`, не `record.session_id`. Принимается актуальное поколение в starting/running без stop; native transition не меняет локальный маршрут. События не дают input correlation, thinking/liveness или подтверждения завершения всех background tasks.
-
-Payload — отделённый глубоко замороженный snapshot. Получатели фиксируются при publish, каждому доставка не более раза; отписка влияет на будущие публикации. Вложенные события любых типов/сессий идут FIFO после доставки предыдущего всем получателям. Исключения и rejected Promise изолируются, async завершения не ожидаются. Зависший или бесконечно публикующий callback не изолирован. Очередь не история. [events.ts](../src/events.ts).
+- Core задаёт внешний `sessionId`, не `record.session_id`. Принимается актуальное поколение в starting/running без stop; native transition не меняет локальный маршрут. События не дают input correlation, thinking/liveness или подтверждения завершения всех background tasks.
+- Payload — отделённый snapshot: собственный клон, не разделяемый с источником. Получатели фиксируются при publish, каждому доставка не более раза; отписка влияет на будущие публикации. Вложенные события любых типов/сессий идут FIFO после доставки предыдущего всем получателям.
+- Подписчики синхронны; их исключения изолируются, а порождённые ими задачи не задерживают доставку. Зависший или бесконечно публикующий callback не изолирован. Очередь не история. [events.rs](../crates/llm-sessiond-core/src/events.rs).
 
 ## Пределы
 
-Максимум 32 streams; каждому ≤256 ожидающих frames и 1048576 bytes, включая Node writable buffer и следующий frame. Overflow/oversize закрывает stream без truncate/silent drop; полнота после loss не восстанавливается. Медленный stream не блокирует Core/других consumers. [Реализация](../src/daemon-stream.ts).
-
-Display и полные native payload могут содержать секреты: фильтрации нет. [Безопасность](safety-and-validation.md), [ошибки API](api-reference.md#ошибки).
+- Максимум 32 streams; каждому ≤256 ожидающих frames и 1048576 bytes, включая буфер записи и следующий frame. Overflow/oversize закрывает stream без truncate/silent drop; полнота после loss не восстанавливается. Медленный stream не блокирует Core/других consumers. [Реализация](../crates/llm-sessiond-daemon/src/stream.rs).
+- Display и полные native payload могут содержать секреты: [фильтрации нет](safety-and-validation.md#границы-доверия). [Ошибки API](api-reference.md#ошибки).

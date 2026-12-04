@@ -1,6 +1,6 @@
 # Локальные сессии Pi и Claude Code
 
-llm-sessiond позволяет внешнему клиенту создавать локальные сессии, передавать native команды и получать события через HTTP/JSON и SSE. В checkout есть командный клиент; импорт TypeScript внешнему потребителю не нужен.
+llm-sessiond позволяет внешнему клиенту создавать локальные сессии, передавать native команды и получать события через HTTP/JSON и SSE. Импорт Rust-крейтов не нужен: в checkout есть командный клиент.
 
 ## Кто чем управляет
 
@@ -19,53 +19,32 @@ flowchart LR
     A <-->|"RPC / stream-json"| N
 ```
 
-Daemon владеет локальным lifecycle и собственными child-процессами. Выполнение и native данные принадлежат выбранному CLI; wrapper не становится вторым run/history controller. [Контракт Core](docs/contracts/surfaces/session-core.md), адаптеры [Pi](docs/contracts/surfaces/pi-text-harness.md) и [Claude](docs/contracts/surfaces/claude-code-harness.md).
+Daemon владеет локальным lifecycle и собственными child-процессами. Выполнение и native данные принадлежат выбранному CLI; wrapper не становится вторым run/history controller: [Core](docs/contracts/surfaces/session-core.md), [Pi](docs/contracts/surfaces/pi-text-harness.md), [Claude](docs/contracts/surfaces/claude-code-harness.md).
 
 ## Подготовка и проверки
 
-Нужны Node.js **24.x** (проверено на 24.21.0) и npm. При первой подготовке checkout установите зависимости из lockfile:
-
-```sh
-npm ci --ignore-scripts --no-audit --no-fund
-```
-
-Этот шаг требует npm registry. TypeScript 5.9.3 и @types/node 24.19.2 — локальные devDependencies; глобальный compiler не нужен. В подготовленном checkout:
-
-```sh
-npm run typecheck
-npm test
-npm run test:api-smoke
-```
-
-Typecheck выполняет `tsc --noEmit`. Node test runner использует type stripping без сборки; FakePort/Node fake children не запускают Native CLI или модели. [Проверенные платформы и пределы этих проверок](docs/safety-and-validation.md#проверки).
+- Docker (rootless или нет) и Rust **1.100** из `rust-toolchain.toml`; Cargo на хосте не нужен — проверки и тесты идут в контейнере `rust:1.100-bookworm`.
+- `./check.sh` выполняет `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` и `cargo test --workspace`; отдельный запуск — `./dev.sh <cargo args>`. FakePort/fake children не запускают Native CLI или модели: [проверенные платформы и пределы проверок](docs/safety-and-validation.md#проверки).
 
 ## Минимальный сценарий
 
-Безопасный первый запуск использует **FakePort**, а не Pi/Claude. Он проверяет локальный путь response → stop → shutdown, не завершение модели:
+Безопасный первый запуск использует **FakePort**, а не Pi/Claude: он проверяет локальный путь response → stop → shutdown, не завершение модели.
 
 ```sh
-node --experimental-strip-types --input-type=module <<'JS'
-import assert from 'node:assert/strict';
-import { SessionCore } from './src/core.ts';
-import { FakePort } from './test/fake-port.ts';
-
-const core = new SessionCore(new FakePort());
-core.create('demo');
-assert.equal((await core.start('demo')).status, 'running');
-const response = await core.command('demo', { type: 'prompt', message: 'hello' });
-assert.equal(response.success, true);
-assert.equal((await core.stop('demo')).status, 'stopped');
-await core.shutdown();
-console.log('fake-port flow: response → stopped → shutdown');
-JS
+./dev.sh test -p llm-sessiond-core --test core_command
 ```
+
+Тест — [core_command](crates/llm-sessiond-core/tests/core_command.rs): Core с FakePort, без Native CLI и моделей.
 
 ## Перейти к Native сессии
 
-Следуйте [руководству запуска](docs/local-daemon-api.md): приватный config → listener → SSE ready → create/start. Default — Pi; Claude выбирается явно. Нужны доверенный установленный Native CLI и его собственные ресурсы/доступ к provider. Listener/list/create не спавнят child; **start запускает Native с startup hooks и tools с правами child, не в sandbox**.
+Следуйте [руководству запуска](docs/local-daemon-api.md): приватный config → listener → SSE ready → create/start. Default — Pi, Claude выбирается явно; нужны доверенный установленный Native CLI и его собственные ресурсы/доступ к provider.
 
-Bearer обязателен даже на loopback/SSE. Token не передают через argv/env/URL/log; Windows требует приватный ACL. Display и полные native payload не фильтруются от секретов. Локальные записи не переживают restart; written/response не доказывают run completion, unknown cleanup не означает all-cleaned. Полные ограничения — в [безопасности и валидации](docs/safety-and-validation.md).
+Чего не обещаем — подробно в [безопасности и валидации](docs/safety-and-validation.md):
 
-Для конкретного вопроса: [config](docs/daemon-config.md), [HTTP запросы и ошибки](docs/api-reference.md), [CLI грамматика/exit/EOF](docs/contracts/surfaces/api-cli-client.md), [события](docs/events.md), [native payload и результаты](docs/native-commands.md). [Нормативная граница API](docs/contracts/surfaces/local-daemon-api.md) включает эти справочники.
+- Bearer обязателен даже на loopback/SSE; token не передают через argv/env/URL/log, Windows требует приватный ACL. Listener/list/create не спавнят child; **start запускает Native с startup hooks и tools с правами child, не в sandbox**.
+- Display и полные native payload не фильтруются от секретов; локальные записи не переживают restart; written/response не доказывают run completion, unknown cleanup не означает all-cleaned.
 
-Перед изменениями прочитайте [обязательный контракт разработки](docs/contracts/development.md) и согласованный feature-контракт. Процесс согласования, review и завершения задаёт [метаконтракт](docs/contracts/meta-contract.md). Merge не означает deployment.
+Для конкретного вопроса: [config](docs/daemon-config.md), [HTTP запросы и ошибки](docs/api-reference.md), [CLI грамматика/exit/EOF](docs/contracts/surfaces/api-cli-client.md), [события](docs/events.md), [native payload и результаты](docs/native-commands.md); [нормативная граница API](docs/contracts/surfaces/local-daemon-api.md) включает эти справочники.
+
+Перед изменениями прочитайте [обязательный контракт разработки](docs/contracts/development.md) и согласованный feature-контракт; процесс согласования, review и завершения задаёт [метаконтракт](docs/contracts/meta-contract.md). Merge не означает deployment.
