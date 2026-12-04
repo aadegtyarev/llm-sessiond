@@ -97,7 +97,10 @@ async fn claude_wire_a_pending_control_does_not_queue_the_later_writes() {
     }
     assert_eq!(f.frames()[2..], records);
     assert_eq!(f.events(), Vec::<Value>::new());
-    assert!(!long.is_finished(), "the pending control must still be pending");
+    assert!(
+        !long.is_finished(),
+        "the pending control must still be pending"
+    );
     let request_id = f.frame(0).await["request_id"]
         .as_str()
         .expect("a request id")

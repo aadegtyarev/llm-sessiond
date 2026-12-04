@@ -415,17 +415,23 @@ async fn claude_events_a_numeric_block_index_assembles_4_and_4_0_as_one_block() 
     f.event(&stream(json!({ "type": "content_block_start", "index": 4,
         "content_block": { "type": "tool_use", "id": "native-tool", "name": "Read",
             "input": {} } })));
-    f.event(&stream(json!({ "type": "content_block_delta", "index": 4.0,
-        "delta": { "type": "input_json_delta", "partial_json": "{\"paths\":[\"one\"]}" } })));
+    f.event(&stream(
+        json!({ "type": "content_block_delta", "index": 4.0,
+        "delta": { "type": "input_json_delta", "partial_json": "{\"paths\":[\"one\"]}" } }),
+    ));
     assert_eq!(
         recorded(&seen).last().cloned(),
-        Some(json!({ "type": "tool", "phase": "update", "toolCallId": "native-tool",
+        Some(
+            json!({ "type": "tool", "phase": "update", "toolCallId": "native-tool",
             "toolName": "Read", "args": { "paths": ["one"] },
-            "partialResult": "{\"paths\":[\"one\"]}" }))
+            "partialResult": "{\"paths\":[\"one\"]}" })
+        )
     );
     f.event(&stream(json!({ "type": "content_block_stop", "index": 4 })));
     let before = recorded(&seen).len();
-    f.event(&stream(json!({ "type": "content_block_delta", "index": 4.0,
-        "delta": { "type": "input_json_delta", "partial_json": "{}" } })));
+    f.event(&stream(
+        json!({ "type": "content_block_delta", "index": 4.0,
+        "delta": { "type": "input_json_delta", "partial_json": "{}" } }),
+    ));
     assert_eq!(recorded(&seen).len(), before);
 }
