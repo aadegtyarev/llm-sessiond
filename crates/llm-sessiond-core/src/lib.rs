@@ -1,3 +1,10 @@
+//! The session core: `core.ts` and the modules it owns, on tokio.
+//!
+//! The ordering guarantee of `Shared::with` in [core] is publish-after-unlock: the events a
+//! guarded step collected are published right after the state mutex is released, before anything
+//! else runs. That guarantee relies on the `current_thread` runtime, where no other task can run
+//! between the two; on a multi-thread runtime it would not hold.
+
 pub mod core;
 pub mod events;
 pub mod harness_registry;
