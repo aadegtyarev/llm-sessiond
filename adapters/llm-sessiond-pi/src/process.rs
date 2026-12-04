@@ -94,7 +94,12 @@ impl PiExit {
                         break;
                     }
                     // Only polled where `terminate` is sent; on unix the signal goes straight to the pid.
-                    _ = terminate.changed(), if cfg!(windows) => {
+                    // The value is what counts: a request that landed before this watcher
+                    // subscribed must still kill the child.
+                    _ = async {
+                        // The borrow of the value ends with this statement.
+                        let _ = terminate.wait_for(|&terminate| terminate).await;
+                    }, if cfg!(windows) => {
                         let _ = child.start_kill();
                     }
                 }

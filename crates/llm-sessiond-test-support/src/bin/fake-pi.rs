@@ -4,7 +4,8 @@
 //! Fixture flags, passed in the prefix args: `--fixture-readiness-loss` (stdout ends while the
 //! child stays alive), `--fixture-readiness-refusal`, `--fixture-readiness-malformed`,
 //! `--fixture-readiness-held`, `--fixture-startup-question` (get_state waits for the first
-//! `extension_ui_response`) and `--fixture-ignore-term`. The last one has no TS counterpart: the
+//! `extension_ui_response`), `--fixture-immediate-exit` (the child is gone before any observer
+//! subscribed) and `--fixture-ignore-term`. The last one has no TS counterpart: the
 //! TS process test used a mock child, here the real fake keeps running through stdin EOF and
 //! SIGTERM for two seconds and then exits by itself, so a stop deadline passes without an
 //! observed exit and no process is left behind. It announces `{"type":"fixture-term-ignored"}`
