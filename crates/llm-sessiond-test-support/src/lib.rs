@@ -1,3 +1,9 @@
+pub mod deferred;
+pub mod fake_port;
 pub mod fixture_health;
+pub mod helpers;
 
+pub use deferred::{Deferred, deferred};
+pub use fake_port::{CommandHook, FakePort, PortFuture, ReplyHook, StartHook, StopHook, fake_port};
 pub use fixture_health::{FixtureHealth, fixture_health};
+pub use helpers::{Running, command, event_recorder, rejects_code, running, running_with, view};
