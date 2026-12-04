@@ -16,9 +16,8 @@ use crate::interaction_events::interaction_event;
 use crate::wire::RecordValue;
 
 /// `write(record)`: one UI response frame on its way to the child, with its local outcome.
-pub type UiWrite = Arc<
-    dyn Fn(RecordValue) -> Pin<Box<dyn Future<Output = ReplyOutcome> + Send>> + Send + Sync,
->;
+pub type UiWrite =
+    Arc<dyn Fn(RecordValue) -> Pin<Box<dyn Future<Output = ReplyOutcome> + Send>> + Send + Sync>;
 
 /// Registers native questions before they are published and answers them by their original id
 /// and method. No wrapper expiry, options or consumption engine: Pi decides those.
@@ -56,9 +55,10 @@ impl PiQuestions {
                 return;
             }
             if let InteractionEvent::Question { question } = &observation {
-                requests
-                    .methods
-                    .insert(question_request_id(question).to_owned(), question_method(question));
+                requests.methods.insert(
+                    question_request_id(question).to_owned(),
+                    question_method(question),
+                );
             }
         }
         (self.emit)(observation);

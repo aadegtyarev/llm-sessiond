@@ -2,16 +2,17 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::pin::Pin;
 use std::io;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use llm_sessiond_api::{NativeCommand, QuestionReply};
 use llm_sessiond_core::{
-    CommandResult, CoreError, InteractionEvent, HarnessEmitter, HarnessEvent, HarnessPort, PortOutcome, ReplyOutcome,
+    CommandResult, CoreError, HarnessEmitter, HarnessEvent, HarnessPort, InteractionEvent,
+    PortOutcome, ReplyOutcome,
 };
 use serde_json::Value;
 use tokio::io::AsyncReadExt;
@@ -99,7 +100,11 @@ impl HarnessPort for PiHarness {
         Ok(owned.wire().command(&kind, command.0).await)
     }
 
-    async fn reply(&self, session_id: &str, reply: QuestionReply) -> Result<ReplyOutcome, CoreError> {
+    async fn reply(
+        &self,
+        session_id: &str,
+        reply: QuestionReply,
+    ) -> Result<ReplyOutcome, CoreError> {
         let Some(owned) = self.owned(session_id) else {
             return Ok(ReplyOutcome::Rejected);
         };
@@ -229,9 +234,10 @@ impl PiSession {
             .and_then(|delta| delta.get("delta"))
             .and_then(Value::as_str)
             .map(str::to_owned);
-        match (record.get("type").and_then(Value::as_str), text) {
-            (Some("message_update"), Some(text)) => self.publish(HarnessEvent::Text { text }),
-            _ => {}
+        if record.get("type").and_then(Value::as_str) == Some("message_update")
+            && let Some(text) = text
+        {
+            self.publish(HarnessEvent::Text { text });
         }
     }
 
