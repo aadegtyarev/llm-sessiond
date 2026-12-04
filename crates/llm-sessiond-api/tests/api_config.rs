@@ -1,6 +1,3 @@
-use std::io::Write;
-use std::process::{Command, Stdio};
-
 use llm_sessiond_api::{ConfigError, DaemonConfig, LaunchOptions, daemon_config};
 use serde_json::json;
 
@@ -86,51 +83,5 @@ fn daemon_config_has_no_history_registry_or_response_wait_deadline_settings() {
     );
 }
 
-// The daemon CLI is the composition-root binary of a later port stage (`CARGO_BIN_EXE_*` is only
-// visible inside that crate); until then the path below is where ./dev.sh build puts it.
-const DAEMON_CLI: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../target/debug/llm-sessiond"
-);
-
-fn assert_daemon_cli_rejects(argv: &[&str], config: &[u8]) {
-    let mut child = Command::new(DAEMON_CLI)
-        .args(argv)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // The child may exit before reading all of its stdin; that EPIPE is not what is under test.
-    let _ = child.stdin.take().unwrap().write_all(config);
-    let output = child.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(output.stdout, b"");
-    assert_eq!(output.stderr, b"daemon startup failed\n");
-}
-
-#[test]
-#[ignore = "spawns the llm-sessiond binary, which a later stage of the port builds"]
-fn daemon_cli_rejects_argv_without_logging_config_or_credential() {
-    assert_daemon_cli_rejects(&["daemon", "--unsupported"], TOKEN.as_bytes());
-}
-
-#[test]
-#[ignore = "spawns the llm-sessiond binary, which a later stage of the port builds"]
-fn daemon_cli_rejects_bad_json_without_logging_config_or_credential() {
-    // The bare token is the non-JSON stdin from the TS test.
-    assert_daemon_cli_rejects(&["daemon"], TOKEN.as_bytes());
-}
-
-#[test]
-#[ignore = "spawns the llm-sessiond binary, which a later stage of the port builds"]
-fn daemon_cli_rejects_oversize_without_logging_config_or_credential() {
-    let config = format!("{TOKEN}{}", "x".repeat(65_536));
-    assert_daemon_cli_rejects(&["daemon"], config.as_bytes());
-}
-
-#[test]
-#[ignore = "spawns the llm-sessiond binary, which a later stage of the port builds"]
-fn daemon_cli_rejects_invalid_utf8_without_logging_config_or_credential() {
-    assert_daemon_cli_rejects(&["daemon"], &[0xff]);
-}
+// The daemon CLI cases of this file moved to `crates/llm-sessiond/tests/daemon_cli.rs` with the
+// binary of Stage 4b: `CARGO_BIN_EXE_*` is only visible inside the crate that builds it.
