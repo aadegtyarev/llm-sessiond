@@ -6,4 +6,5 @@
 
 pub mod process;
 pub mod wire;
+pub mod interaction_events;
 
