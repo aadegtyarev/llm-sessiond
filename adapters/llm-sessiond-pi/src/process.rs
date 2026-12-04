@@ -88,7 +88,9 @@ impl PiExit {
                     result = child.wait() => {
                         // Any wait failure leaves the child gone as far as this process can tell.
                         let _ = result;
-                        let _ = watched.exited.send(true);
+                        // `send` fails without a receiver and would not update the value, so an
+                        // exit observed before anyone subscribed would stay invisible.
+                        watched.exited.send_replace(true);
                         break;
                     }
                     // Only polled where `terminate` is sent; on unix the signal goes straight to the pid.
@@ -167,6 +169,8 @@ impl PiExit {
     /// `Child::kill()`: the watcher owns the child and calls `start_kill` on it.
     #[cfg(windows)]
     fn signal(&self) -> bool {
-        self.terminate.send(true).is_ok()
+        // `send` fails without a receiver; the value must be set either way.
+        self.terminate.send_replace(true);
+        true
     }
 }

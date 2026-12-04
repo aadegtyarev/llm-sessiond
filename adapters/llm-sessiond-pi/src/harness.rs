@@ -38,7 +38,9 @@ pub fn create_pi_harness(config: PiLaunch) -> Result<Arc<dyn HarnessPort>, Strin
         return Err("invalid deadline".into());
     }
     Ok(Arc::new(PiHarness {
-        stop_deadline: Duration::from_secs_f64(stop_deadline_ms / 1_000.0),
+        // A huge but finite deadline is not representable as a duration and must not panic.
+        stop_deadline: Duration::try_from_secs_f64(stop_deadline_ms / 1_000.0)
+            .unwrap_or(Duration::MAX),
         launch: config,
         sessions: Mutex::new(HashMap::new()),
     }))
