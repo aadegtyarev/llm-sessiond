@@ -7,7 +7,8 @@
 //! `extension_ui_response`) and `--fixture-ignore-term`. The last one has no TS counterpart: the
 //! TS process test used a mock child, here the real fake keeps running through stdin EOF and
 //! SIGTERM for two seconds and then exits by itself, so a stop deadline passes without an
-//! observed exit and no process is left behind.
+//! observed exit and no process is left behind. It announces `{"type":"fixture-term-ignored"}`
+//! on stdout once the handler is in place: a SIGTERM that arrives earlier still kills it.
 
 use std::io::Write;
 use std::time::Duration;
@@ -32,10 +33,10 @@ async fn serve() -> Result<(), String> {
     #[cfg(unix)]
     let _term = if ignore_term {
         // A registered handler replaces the default action: SIGTERM no longer ends the process.
-        Some(
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                .map_err(|error| error.to_string())?,
-        )
+        let term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .map_err(|error| error.to_string())?;
+        send(&json!({ "type": "fixture-term-ignored" }));
+        Some(term)
     } else {
         None
     };
