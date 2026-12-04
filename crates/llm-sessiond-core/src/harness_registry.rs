@@ -4,6 +4,9 @@ use std::sync::{Arc, Mutex};
 use crate::core::HarnessPort;
 
 /// Trusted composition supplies opaque IDs and the default, never Core or HTTP imports.
+///
+/// `resolve` runs inside [`SessionCore::create`](crate::SessionCore::create) while the core's
+/// state mutex is held: it must stay synchronous and must not call back into the Core.
 pub trait HarnessRegistry: Send + Sync {
     fn resolve(&self, harness: Option<&str>) -> Option<Arc<dyn HarnessPort>>;
 }
