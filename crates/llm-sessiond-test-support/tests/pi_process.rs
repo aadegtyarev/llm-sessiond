@@ -95,3 +95,37 @@ observation_cases! {
     pi_process_kill_return_and_eof_are_not_proof_observed_close_is => Observation::Close,
     pi_process_kill_return_and_eof_are_not_proof_no_observation_is_unknown => Observation::None,
 }
+
+/// A child that is gone before anyone subscribed stays observable: the exit is a fact of the
+/// process, not a message that needs a listener.
+#[tokio::test(flavor = "current_thread")]
+async fn pi_process_early_child_exit_is_observable_without_a_prior_subscriber() {
+    let process = launch_pi(&PiLaunch {
+        executable: Some(FAKE_PI.into()),
+        prefix_args: vec!["--fixture-immediate-exit".to_owned()],
+        ..Default::default()
+    })
+    .unwrap();
+    let PiProcess {
+        stdin,
+        exit,
+        stdout,
+        stderr,
+    } = process;
+    drop((stdin, stdout, stderr));
+    // No subscriber: `exited` reads the stored value, it never becomes a receiver.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !exit.exited() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the early exit was never observed"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        exit.stop(Duration::from_millis(1000), async {}).await,
+        PortOutcome::Confirmed
+    );
+    // A later observer sees the same fact without waiting for a new event.
+    exit.observed().await;
+}

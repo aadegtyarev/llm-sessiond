@@ -29,6 +29,10 @@ async fn main() {
 async fn serve() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |name: &str| args.iter().any(|arg| arg == name);
+    if flag("--fixture-immediate-exit") {
+        // The child is gone before any observer subscribed: the exit must stay observable.
+        return Ok(());
+    }
     let ignore_term = flag("--fixture-ignore-term");
     #[cfg(unix)]
     let _term = if ignore_term {
