@@ -5,5 +5,5 @@
 //! into the port. Pi owns the history, settings and agent loop; nothing here mirrors them.
 
 pub mod process;
+pub mod wire;
 
-pub use process::PiLaunch;
