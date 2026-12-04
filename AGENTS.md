@@ -7,7 +7,7 @@
 ## Организация работы (порт на Rust)
 
 - Роли: parent — оркестрация, синтез, приёмка; worker — единственный пишущий в worktree; verifier и reviewer — только чтение, свежий контекст, параллельно после worker'а. Parent меняет отслеживаемые файлы только в паузах между запусками worker'а.
-- Модели: только `zai/glm-5.4` и `zai/glm-5.3-flash` (z.ai), другие запрещены. Worker и verifier — `glm-5.4`; reviewer — на другой модели, `glm-5.3-flash`; scout и механические задачи — `glm-5.3-flash`.
+- Модели: `zai/glm-5.4`, `zai/glm-5.3-flash` (z.ai) и `minimax/MiniMax-M3` (minimax); другие запрещены. Worker — `glm-5.4`; reviewer и verifier — на другой модели, `minimax/MiniMax-M3` (квота z.ai мала — беречь для worker'ов); scout и механические задачи — `glm-5.3-flash`.
 - Сборка и проверки — через `./dev.sh …` и `./check.sh` (docker; `cargo` на хосте нет). Тесты запускать через `timeout`; при зависании — `--test-threads=1 --nocapture`.
 - Коммиты: lowercase imperative (`feat: …`, `fix: …`, `test: …`, `docs: …`, `build: …`), без push; активация — по контракту фичи.
 - Общепринятая практика, удобство и понятность важнее коротких или «умных» вариантов.
