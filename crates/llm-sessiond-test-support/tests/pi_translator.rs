@@ -62,7 +62,7 @@ async fn pi_translator_independent_connections_defaults_and_complete_response_me
     assert_ne!(state["pid"], b["data"]["pid"]);
     assert_eq!(state["argv"], json!(["--mode", "rpc"]));
     // As in TS, this proves the removal only where the parent environment defines the variable
-    // (`set_var` is not available to an edition 2024 test without `unsafe`).
+    // (`std::env::set_var` is not a safe call for an edition 2024 test).
     assert_eq!(state["packageDir"], Value::Null);
     assert_eq!(a["optionalMetadata"], json!({ "fixture": true }));
     closed(&core).await;
