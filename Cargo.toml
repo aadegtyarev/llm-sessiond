@@ -24,3 +24,4 @@ llm-sessiond-api = { path = "crates/llm-sessiond-api" }
 llm-sessiond-core = { path = "crates/llm-sessiond-core" }
 llm-sessiond-test-support = { path = "crates/llm-sessiond-test-support" }
 llm-sessiond-pi = { path = "adapters/llm-sessiond-pi" }
+llm-sessiond-claude-code = { path = "adapters/llm-sessiond-claude-code" }

@@ -12,9 +12,10 @@ async-trait.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 
-# The fake Pi child closes its own stdout to emulate a channel loss.
+# The fake Pi and Claude Code children close their own stdout to emulate a channel loss.
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
 [dev-dependencies]
+llm-sessiond-claude-code.workspace = true
 llm-sessiond-pi.workspace = true
