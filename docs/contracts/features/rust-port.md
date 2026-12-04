@@ -15,7 +15,7 @@
 - Зависимости (решение оператора 2026-12-04: общепринятая практика вместо самописного): `tokio` (рантайм `current_thread` — один поток событий, как в Node), `hyper` + `hyper-util` (HTTP/1.1 сервер), `http-body-util`, `bytes`, `async-trait`, `serde` (derive), `serde_json`, `uuid` (v4 — id команд, как `crypto.randomUUID` в TS); `libc` (SIGTERM своему child, `cfg(unix)`; на Windows `Child::kill()`). Без axum/tower и TLS.
 - Rust 1.100, edition 2024, `rust-toolchain.toml`. Локальный цикл — docker, `dev.sh`/`check.sh` как в aish.
 - Windows: код компилируется (`cargo check --workspace --all-targets` в CI); тесты, smoke и сертификация — не в этой фиче.
-- Допустимые отличия: порядок ключей и форматирование чисел JSON в ответах (семантически равные значения); форма bare 400/408 от HTTP-парсера.
+- Допустимые отличия: порядок ключей и форматирование чисел JSON в ответах (семантически равные значения); форма bare 400/408 от HTTP-парсера; числа вне диапазона f64 (например, `1e400`) и JSON глубже 128 уровней вложенности отклоняются `serde_json`, тогда как `JSON.parse` в TS их принимает.
 
 ## Сценарии
 
