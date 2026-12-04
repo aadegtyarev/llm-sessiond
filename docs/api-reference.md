@@ -6,7 +6,7 @@
 
 Адрес: `http://127.0.0.1:PORT`. Даже SSE требует ровно один `Authorization: Bearer <token>`: loopback не заменяет auth. Token — из [приватного config](daemon-config.md), не argv/env/URL/log.
 
-POST требует JSON object и `Content-Type: application/json`, допустим `charset=utf-8`. Пустая операция требует `{}`. GET — без body/transfer-encoding. Query/fragment/percent-encoded paths/Origin отклоняются; CORS нет.
+POST требует JSON object и `Content-Type: application/json`, допустим `charset=utf-8`. Пустая операция требует `{}`. GET — без body/transfer-encoding. Query/percent-encoded paths/Origin отклоняются; CORS нет. Фрагмент `#` в request target не отклоняется: hyper удаляет фрагмент при разборе URI, а клиенты по RFC 9110 его не отправляют.
 
 Чтение списка, config с фиксированным портом:
 

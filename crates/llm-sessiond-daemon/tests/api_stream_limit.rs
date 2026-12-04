@@ -30,7 +30,7 @@ async fn api_stream_limit_refuses_the_stream_after_the_last_one_and_shutdown_end
         .await
         .expect("a refusal");
     assert_eq!(refused, json!({ "error": { "code": "stream-limit" } }));
-    // The refused request did not take the place of an open stream.
+    // The refused request did not disturb the sessions behind the open streams.
     assert_eq!(
         api.client.request("/sessions", None).await.unwrap(),
         json!([])

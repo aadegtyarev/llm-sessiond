@@ -434,4 +434,27 @@ async fn claude_events_a_numeric_block_index_assembles_4_and_4_0_as_one_block() 
         "delta": { "type": "input_json_delta", "partial_json": "{}" } }),
     ));
     assert_eq!(recorded(&seen).len(), before);
+    // SameValueZero: `-0` and `0` are one key as well.
+    f.event(&stream(json!({ "type": "content_block_start", "index": 0,
+        "content_block": { "type": "tool_use", "id": "zero-tool", "name": "Read",
+            "input": {} } })));
+    f.event(&stream(
+        json!({ "type": "content_block_delta", "index": -0.0,
+        "delta": { "type": "input_json_delta", "partial_json": "{\"zero\":true}" } }),
+    ));
+    assert_eq!(
+        recorded(&seen).last().cloned(),
+        Some(
+            json!({ "type": "tool", "phase": "update", "toolCallId": "zero-tool",
+            "toolName": "Read", "args": { "zero": true },
+            "partialResult": "{\"zero\":true}" })
+        )
+    );
+    f.event(&stream(
+        json!({ "type": "content_block_stop", "index": -0.0 }),
+    ));
+    let before = recorded(&seen).len();
+    f.event(&stream(json!({ "type": "content_block_delta", "index": 0,
+        "delta": { "type": "input_json_delta", "partial_json": "{}" } })));
+    assert_eq!(recorded(&seen).len(), before);
 }

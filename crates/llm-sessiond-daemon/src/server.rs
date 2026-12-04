@@ -547,12 +547,10 @@ async fn drain(body: &mut Incoming) {
 }
 
 /// `request.headers.origin` of TS is falsy when the header is empty: an empty `Origin:` is not a
-/// refusal, any other value is.
+/// refusal, any other value is. Several values are joined by Node into a non-empty string.
 fn has_origin(headers: &hyper::HeaderMap) -> bool {
-    headers
-        .get_all("origin")
-        .iter()
-        .any(|value| !value.is_empty())
+    let values = headers.get_all("origin");
+    values.iter().count() > 1 || values.iter().any(|value| !value.is_empty())
 }
 
 fn closed_error() -> ApiError {

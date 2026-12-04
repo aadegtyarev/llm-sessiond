@@ -252,6 +252,18 @@ async fn api_admission_treats_an_empty_origin_as_absent() {
         answer(response).await,
         json!({ "error": { "code": "transport" } })
     );
+    // Node joins repeated headers into `", "`, which is truthy: two empty values are a refusal.
+    let spec = api
+        .client
+        .authorized(RequestSpec::get("/sessions"))
+        .with_header("Origin", "")
+        .with_header("Origin", "");
+    let response = api.client.send(&spec).await.expect("an answer");
+    assert_eq!(response.status, 400);
+    assert_eq!(
+        answer(response).await,
+        json!({ "error": { "code": "transport" } })
+    );
     api.close().await;
 }
 

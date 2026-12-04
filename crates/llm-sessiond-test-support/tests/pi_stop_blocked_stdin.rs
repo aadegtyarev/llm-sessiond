@@ -1,6 +1,10 @@
 //! A stop never waits for a write that is blocked on a full stdin pipe: the signal goes out at
 //! once and the deadline keeps its meaning. The fake stops reading stdin after its readiness
 //! answer, so the frame of the command below stays in the pipe.
+//!
+//! This is a behaviour and no-leak check, not a regression guard: Pi fails the wire before it
+//! closes stdin, which releases the blocked write by itself. The Claude twin
+//! (`claude_stop_blocked_stdin.rs`) does discriminate.
 
 use std::sync::Arc;
 use std::time::Duration;
