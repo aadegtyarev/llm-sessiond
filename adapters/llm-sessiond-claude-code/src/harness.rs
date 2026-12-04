@@ -38,9 +38,10 @@ pub fn create_claude_harness(config: ClaudeLaunch) -> Result<Arc<dyn HarnessPort
         return Err("invalid deadline".into());
     }
     Ok(Arc::new(ClaudeHarness {
-        // An unrepresentable deadline never fires, as in `tokio::time::timeout`.
+        // An unrepresentable deadline overflows to about one millisecond, as the TS `setTimeout`
+        // does: the stop resolves unknown instead of waiting for an exit forever.
         stop_deadline: Duration::try_from_secs_f64(stop_deadline_ms / 1_000.0)
-            .unwrap_or(Duration::MAX),
+            .unwrap_or(Duration::from_millis(1)),
         launch: config,
         sessions: Mutex::new(HashMap::new()),
     }))
@@ -259,9 +260,7 @@ impl ClaudeSession {
     async fn stop(&self, deadline: Duration) -> PortOutcome {
         self.stopping.store(true, Ordering::SeqCst);
         self.wire().fail();
-        self.exit
-            .stop(deadline, self.wire().close_stdin())
-            .await
+        self.exit.stop(deadline, self.wire().close_stdin()).await
     }
 }
 

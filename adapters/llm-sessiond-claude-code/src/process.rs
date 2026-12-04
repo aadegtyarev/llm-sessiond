@@ -104,9 +104,10 @@ impl ClaudeExit {
                         watched.exited.send_replace(true);
                         break;
                     }
-                    // Only polled where `terminate` is sent; on unix the signal goes straight to
-                    // the pid.
-                    _ = terminate.changed(), if cfg!(windows) => {
+                    // The value, not the change: a flag sent before this branch was first polled
+                    // is already stored and must still kill the child. Only polled where
+                    // `terminate` is sent; on unix the signal goes straight to the pid.
+                    _ = terminate.wait_for(|&terminate| terminate), if cfg!(windows) => {
                         let _ = child.start_kill();
                     }
                 }
@@ -159,8 +160,9 @@ impl ClaudeExit {
         if self.exited() {
             return PortOutcome::Confirmed;
         }
-        // The TS timer starts before the stream is ended and the signal sent. An unrepresentable
-        // deadline never fires, as in `tokio::time::timeout`.
+        // The TS timer starts before the stream is ended and the signal sent. The harness clamps
+        // an unrepresentable deadline to about a millisecond, so it never reaches here; a direct
+        // caller of this method waits for the observed exit instead.
         let deadline = tokio::time::Instant::now().checked_add(deadline);
         // A failed stdin close must not skip the termination of our own child.
         close_stdin.await;
