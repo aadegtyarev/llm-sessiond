@@ -14,7 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: ./check.sh
+      # The commands of ./check.sh, without its local docker wrapper.
+      - run: rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
 
   windows-check:
     runs-on: windows-latest
