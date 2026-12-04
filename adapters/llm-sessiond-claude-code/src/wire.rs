@@ -234,7 +234,11 @@ impl<R: AsyncRead + Unpin + Send + 'static, W: AsyncWrite + Unpin + Send + 'stat
     /// lost, or the local `{kind:'written'}` of a one-way record. A rejected shape never reaches
     /// the native channel.
     pub async fn command(&self, command: &NativeCommand) -> Result<Option<Value>, CoreError> {
-        let kind = command.0.get("type").and_then(Value::as_str).unwrap_or_default();
+        let kind = command
+            .0
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         // The flat Pi compact/shortcut shapes are rejected before the write, never emulated.
         if kind == "compact" {
             return Err(rejected());
@@ -397,7 +401,8 @@ impl WireState {
                 return Frame::Failed;
             }
         }
-        if kind == "control_cancel_request" && !record.get("request_id").is_some_and(Value::is_string)
+        if kind == "control_cancel_request"
+            && !record.get("request_id").is_some_and(Value::is_string)
         {
             return Frame::Failed;
         }

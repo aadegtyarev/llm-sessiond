@@ -108,11 +108,17 @@ impl EventsState {
         let delta = stream
             .and_then(|stream| stream.get("delta"))
             .and_then(claude_object);
-        let stream_type = stream.and_then(|stream| stream.get("type")).and_then(Value::as_str);
-        let delta_type = delta.and_then(|delta| delta.get("type")).and_then(Value::as_str);
+        let stream_type = stream
+            .and_then(|stream| stream.get("type"))
+            .and_then(Value::as_str);
+        let delta_type = delta
+            .and_then(|delta| delta.get("type"))
+            .and_then(Value::as_str);
         if stream_type == Some("content_block_delta")
             && delta_type == Some("text_delta")
-            && let Some(text) = delta.and_then(|delta| delta.get("text")).and_then(Value::as_str)
+            && let Some(text) = delta
+                .and_then(|delta| delta.get("text"))
+                .and_then(Value::as_str)
         {
             out.push(HarnessEvent::Text {
                 text: text.to_owned(),
@@ -151,13 +157,13 @@ impl EventsState {
             });
             if let (true, Some(block)) = (usable, block) {
                 self.tool_use(&Value::Object(block.clone()), out);
-                self.assemblies
-                    .entry(parent.clone())
-                    .or_default()
-                    .insert(index.clone(), BlockState {
+                self.assemblies.entry(parent.clone()).or_default().insert(
+                    index.clone(),
+                    BlockState {
                         id: block["id"].as_str().unwrap_or_default().to_owned(),
                         json: String::new(),
-                    });
+                    },
+                );
             }
         }
         if stream_type == Some("content_block_delta") && delta_type == Some("input_json_delta") {

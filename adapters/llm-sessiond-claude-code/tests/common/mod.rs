@@ -349,7 +349,10 @@ impl WireDouble {
     /// `f.respond(extra, index)`: a control response to the request of frame `index`.
     pub async fn respond_at(&self, extra: Value, index: usize) -> Value {
         let frame = self.frame(index).await;
-        let request_id = frame["request_id"].as_str().expect("a request id").to_owned();
+        let request_id = frame["request_id"]
+            .as_str()
+            .expect("a request id")
+            .to_owned();
         self.respond_to(&request_id, extra).await
     }
 

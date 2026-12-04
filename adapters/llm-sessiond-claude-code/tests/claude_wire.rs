@@ -20,11 +20,7 @@ fn control_with(request_id: Option<&str>, subtype: &str) -> Value {
 
 /// The code of a rejected command.
 async fn rejection(command: &mut Command) -> CoreErrorCode {
-    command
-        .wait()
-        .await
-        .expect_err("expected a rejection")
-        .code
+    command.wait().await.expect_err("expected a rejection").code
 }
 
 /// The identical bytes: coalesced, every two-chunk split, and byte-by-byte.
@@ -94,7 +90,10 @@ async fn claude_wire_a_pending_control_does_not_queue_the_later_writes() {
         f.release().await;
     }
     for write in &mut writes {
-        assert_eq!(write.wait().await.unwrap().unwrap(), json!({ "kind": "written" }));
+        assert_eq!(
+            write.wait().await.unwrap().unwrap(),
+            json!({ "kind": "written" })
+        );
     }
     assert_eq!(f.frames()[2..], records);
     assert_eq!(f.events(), Vec::<Value>::new());
@@ -134,7 +133,10 @@ async fn claude_wire_one_way_written_requires_callback_and_drain(order: &str) {
     } else {
         f.release_callback().await;
     }
-    assert_eq!(write.wait().await.unwrap().unwrap(), json!({ "kind": "written" }));
+    assert_eq!(
+        write.wait().await.unwrap().unwrap(),
+        json!({ "kind": "written" })
+    );
 }
 
 written_requires_callback_and_drain! {
@@ -145,32 +147,45 @@ written_requires_callback_and_drain! {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn claude_wire_correlation_admission_is_before_the_write_and_only_inflight_ids_are_reserved() {
+async fn claude_wire_correlation_admission_is_before_the_write_and_only_inflight_ids_are_reserved()
+{
     let f = WireDouble::new();
     let mut first = f.command(control(Some("same")));
     first.start();
     // A duplicate in-flight id is rejected before the write.
     let mut duplicate = f.command(control(Some("same")));
     duplicate.start();
-    assert_eq!(rejection(&mut duplicate).await, CoreErrorCode::HarnessRejected);
+    assert_eq!(
+        rejection(&mut duplicate).await,
+        CoreErrorCode::HarnessRejected
+    );
     // A supplied request id must be a string.
     for invalid in [json!(null), json!(3), json!({}), json!(false)] {
         let mut record = object(control(None));
         record.insert("request_id".into(), invalid);
         let mut command = f.command(Value::Object(record));
         command.start();
-        assert_eq!(rejection(&mut command).await, CoreErrorCode::HarnessRejected);
+        assert_eq!(
+            rejection(&mut command).await,
+            CoreErrorCode::HarnessRejected
+        );
     }
     // The request of a control request must be an object with a string subtype.
     let mut record = object(control(None));
     record.insert("request".into(), json!([]));
     let mut command = f.command(Value::Object(record));
     command.start();
-    assert_eq!(rejection(&mut command).await, CoreErrorCode::HarnessRejected);
+    assert_eq!(
+        rejection(&mut command).await,
+        CoreErrorCode::HarnessRejected
+    );
     // The flat Pi compact shape is rejected before the write, never emulated.
     let mut command = f.command(json!({ "type": "compact" }));
     command.start();
-    assert_eq!(rejection(&mut command).await, CoreErrorCode::HarnessRejected);
+    assert_eq!(
+        rejection(&mut command).await,
+        CoreErrorCode::HarnessRejected
+    );
     // Only the first frame was written: the rejected commands wrote nothing.
     f.frame(0).await;
     f.release().await;
@@ -206,7 +221,10 @@ async fn claude_wire_a_cyclic_value_is_rejected_before_the_write() {
     let f = WireDouble::new();
     let mut command = f.command(json!({ "type": "user" }));
     command.start();
-    assert_eq!(rejection(&mut command).await, CoreErrorCode::HarnessRejected);
+    assert_eq!(
+        rejection(&mut command).await,
+        CoreErrorCode::HarnessRejected
+    );
 }
 
 async fn claude_wire_a_loss_with_the_response_already_received(loss: &str, received: bool) {
@@ -338,7 +356,8 @@ async fn claude_wire_the_continuous_decoder_preserves_split_unicode_and_native_r
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn claude_wire_the_pending_is_registered_before_the_native_answer_even_if_the_write_fails_after() {
+async fn claude_wire_the_pending_is_registered_before_the_native_answer_even_if_the_write_fails_after()
+ {
     let f = WireDouble::new();
     let mut pending = f.command(control(Some("sync")));
     pending.start();
@@ -380,7 +399,10 @@ async fn claude_wire_a_synchronous_callback_cannot_bypass_the_drain() {
     f.frame(0).await;
     assert!(!result.is_finished(), "written before the drain");
     f.release_drain();
-    assert_eq!(result.wait().await.unwrap().unwrap(), json!({ "kind": "written" }));
+    assert_eq!(
+        result.wait().await.unwrap().unwrap(),
+        json!({ "kind": "written" })
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -397,8 +419,11 @@ async fn claude_wire_an_unrelated_reply_claims_nothing_and_many_pending_share_th
     }
     f.send(json!({ "type": "control_response",
         "response": { "subtype": "success", "request_id": "unrelated", "response": {} } }))
-    .await;
-    assert!(!results[0].is_finished(), "an unrelated reply claimed a request");
+        .await;
+    assert!(
+        !results[0].is_finished(),
+        "an unrelated reply claimed a request"
+    );
     // The TS shared one `drain` listener; the Rust wire has one writer for all of them.
     let mut answers = Vec::new();
     for index in (0..24).rev() {
@@ -420,7 +445,11 @@ async fn claude_wire_a_full_answer_before_an_invalid_utf8_survives_every_chunk_p
     response.insert("request_id".into(), json!("controlled-id"));
     response.insert(
         "subtype".into(),
-        json!(if subtype == "success" { "success" } else { "error" }),
+        json!(if subtype == "success" {
+            "success"
+        } else {
+            "error"
+        }),
     );
     if subtype == "success" {
         response.insert(
