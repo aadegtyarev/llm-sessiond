@@ -2,6 +2,7 @@ pub mod deferred;
 pub mod fake_port;
 pub mod fixture_health;
 pub mod helpers;
+pub mod interaction_records;
 
 pub use deferred::{Deferred, deferred};
 pub use fake_port::{CommandHook, FakePort, PortFuture, ReplyHook, StartHook, StopHook, fake_port};
