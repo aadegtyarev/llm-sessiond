@@ -48,7 +48,12 @@ pub fn daemon_config(value: &Value) -> Result<DaemonConfig, ConfigError> {
         _ => return Err(ConfigError),
     };
     let default_port = Value::Number(3000.into());
-    let port = match integer(config.get("port").unwrap_or(&default_port)) {
+    // Absent and null both mean the default (daemon-config.md: «отсутствие/null → 3000»).
+    let configured_port = config
+        .get("port")
+        .filter(|value| !value.is_null())
+        .unwrap_or(&default_port);
+    let port = match integer(configured_port) {
         Some(port) if (0.0..=65535.0).contains(&port) => port as u16,
         _ => return Err(ConfigError),
     };

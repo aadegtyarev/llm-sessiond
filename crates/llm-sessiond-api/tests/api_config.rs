@@ -9,14 +9,26 @@ const TOKEN: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJ_KL-MNO";
 
 #[test]
 fn daemon_config_allows_only_trusted_launch_settings_and_bounded_token_port() {
+    let default_config = || DaemonConfig {
+        token: TOKEN.into(),
+        port: 3000,
+        launch: LaunchOptions::default(),
+        harnesses: None,
+    };
     assert_eq!(
         daemon_config(&json!({ "token": TOKEN })).unwrap(),
-        DaemonConfig {
-            token: TOKEN.into(),
-            port: 3000,
-            launch: LaunchOptions::default(),
-            harnesses: None
-        }
+        default_config()
+    );
+    // Parent review fix: `port: null` is documented as "absent", not as a schema error.
+    assert_eq!(
+        daemon_config(&json!({ "token": TOKEN, "port": null })).unwrap(),
+        default_config()
+    );
+    assert_eq!(
+        daemon_config(&json!({ "token": TOKEN, "port": 0 }))
+            .unwrap()
+            .port,
+        0
     );
     for config in [
         json!(null),
