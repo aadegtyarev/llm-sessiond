@@ -20,9 +20,8 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde::Serialize;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio_stream::Stream;
-use tokio_stream::wrappers::ReceiverStream;
 
 use llm_sessiond_api::{ApiError, fields};
 use llm_sessiond_core::{
@@ -31,7 +30,7 @@ use llm_sessiond_core::{
 
 use crate::request::{authenticate, request_body};
 use crate::routes::route;
-use crate::stream::{STREAM_CLIENTS, STREAM_FRAMES, StreamEnd, StreamQueue, StreamState};
+use crate::stream::{STREAM_CLIENTS, STREAM_FRAMES, StreamEnd, StreamQueue};
 
 /// The body of an answer: a JSON document or the frames of an event stream.
 type ResponseBody = BoxBody<Bytes, std::io::Error>;
@@ -393,7 +392,7 @@ fn open_event_stream(
     streams.push(Arc::clone(&entry));
     drop(streams);
     let body = SseBody {
-        inner: ReceiverStream::new(receiver),
+        receiver,
         entry,
         failed: false,
     };
@@ -408,7 +407,7 @@ fn open_event_stream(
 
 /// The body of an event stream: the frames of the queue, in the order they were published.
 struct SseBody {
-    inner: ReceiverStream<Bytes>,
+    receiver: mpsc::Receiver<Bytes>,
     entry: Arc<StreamEntry>,
     failed: bool,
 }
@@ -421,35 +420,15 @@ impl Stream for SseBody {
         if this.failed {
             return Poll::Ready(None);
         }
-        // An ended stream drops the frames that are still queued, like the TS writer, and an
-        // overflowed one aborts its connection.
-        match this.entry.queue.state() {
-            StreamState::Open => {}
-            StreamState::Ended => {
+        match this.entry.queue.poll_frame(&mut this.receiver, cx) {
+            Poll::Ready(Some(Ok(frame))) => Poll::Ready(Some(Ok(Frame::data(frame)))),
+            Poll::Ready(Some(Err(error))) => {
                 this.failed = true;
-                return Poll::Ready(None);
+                Poll::Ready(Some(Err(error)))
             }
-            StreamState::Aborted => {
-                this.failed = true;
-                return Poll::Ready(Some(Err(std::io::Error::other(
-                    "the event stream overflowed",
-                ))));
-            }
-        }
-        match Stream::poll_next(Pin::new(&mut this.inner), cx) {
-            Poll::Ready(Some(frame)) => {
-                this.entry.queue.release(frame.len());
-                Poll::Ready(Some(Ok(Frame::data(frame))))
-            }
-            // The queue ended while the body waited for a frame.
             Poll::Ready(None) => {
                 this.failed = true;
-                match this.entry.queue.state() {
-                    StreamState::Aborted => Poll::Ready(Some(Err(std::io::Error::other(
-                        "the event stream overflowed",
-                    )))),
-                    _ => Poll::Ready(None),
-                }
+                Poll::Ready(None)
             }
             Poll::Pending => Poll::Pending,
         }

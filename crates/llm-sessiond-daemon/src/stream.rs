@@ -5,6 +5,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll};
 
 use bytes::Bytes;
 use tokio::sync::mpsc;
@@ -141,6 +142,40 @@ impl StreamQueue {
     pub fn release(&self, size: usize) {
         self.queued_bytes.fetch_sub(size, Ordering::SeqCst);
     }
+
+    /// The next frame of the body of the response.
+    ///
+    /// A stream that is no longer open delivers nothing: an ended one ends the body, an overflowed
+    /// one fails it, and the frames that were still queued are lost. This is the only way a body
+    /// takes a frame, so the loss is the one of the queue and not of a reader that keeps going.
+    pub fn poll_frame(
+        &self,
+        receiver: &mut mpsc::Receiver<Bytes>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Bytes, std::io::Error>>> {
+        match self.state() {
+            StreamState::Open => {}
+            StreamState::Ended => return Poll::Ready(None),
+            StreamState::Aborted => return Poll::Ready(Some(Err(overflow()))),
+        }
+        match receiver.poll_recv(cx) {
+            Poll::Ready(Some(frame)) => {
+                self.release(frame.len());
+                Poll::Ready(Some(Ok(frame)))
+            }
+            // The queue ended while the body waited for a frame.
+            Poll::Ready(None) => match self.state() {
+                StreamState::Aborted => Poll::Ready(Some(Err(overflow()))),
+                StreamState::Open | StreamState::Ended => Poll::Ready(None),
+            },
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+/// The failure of a stream whose queue overflowed: the connection is aborted with it.
+fn overflow() -> std::io::Error {
+    std::io::Error::other("the event stream overflowed")
 }
 
 /// Reserves `size` bytes of the budget; a frame that does not fit closes the stream.
