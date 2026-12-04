@@ -186,13 +186,15 @@ impl ClaudeExit {
     /// `child.kill('SIGTERM')`, for this child only.
     #[cfg(unix)]
     fn signal(&self) -> bool {
+        use libc::{SIGTERM, kill, pid_t};
+
         let Some(pid) = self.pid else {
             return false;
         };
         // SAFETY: `kill` only reads its two integer arguments and queues SIGTERM for the given
         // process id; that id is the one tokio reported for the child this tracker owns, so no
         // other process is signalled. A failed send is reported as `false`, never as a success.
-        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) == 0 }
+        unsafe { kill(pid as pid_t, SIGTERM) == 0 }
     }
 
     /// `Child::kill()`: the watcher owns the child and calls `start_kill` on it.
