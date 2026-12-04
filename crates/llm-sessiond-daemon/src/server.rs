@@ -161,10 +161,13 @@ pub async fn listen_daemon(
                         tokio::time::sleep(Duration::from_millis(1)).await;
                         continue;
                     };
-                    accepting.live.fetch_add(1, Ordering::SeqCst);
                     let context = Arc::clone(&accepting);
+                    // The guard is counted from here and released even when the connection
+                    // unwinds, so a panic can never leave the daemon waiting for it.
+                    let live = LiveGuard::new(Arc::clone(&accepting));
                     tokio::spawn(async move {
                         serve_connection(stream, context).await;
+                        drop(live);
                     });
                 }
             }
@@ -178,6 +181,28 @@ pub async fn listen_daemon(
         port: address.port(),
         context,
     })
+}
+
+/// The connections that are still running.
+///
+/// The count is released by `Drop`, not by the end of the connection: a connection that unwinds
+/// still counts down, so a panic can never wedge the `closed` of the daemon.
+struct LiveGuard {
+    context: Arc<ServerContext>,
+}
+
+impl LiveGuard {
+    fn new(context: Arc<ServerContext>) -> Self {
+        context.live.fetch_add(1, Ordering::SeqCst);
+        LiveGuard { context }
+    }
+}
+
+impl Drop for LiveGuard {
+    fn drop(&mut self) {
+        self.context.live.fetch_sub(1, Ordering::SeqCst);
+        self.context.maybe_closed();
+    }
 }
 
 /// What the connections of one daemon share.
@@ -261,18 +286,22 @@ async fn serve_connection(stream: TcpStream, context: Arc<ServerContext>) {
         // A stream that overflowed aborts its connection: the frames it lost are lost.
         _ = cancel_receiver.changed() => {}
     }
-    context.live.fetch_sub(1, Ordering::SeqCst);
-    context.maybe_closed();
 }
 
 /// The request is answered without a deadline of its own: the receipt of the head and of the
 /// body is what the timeouts cover, not the route.
+///
+/// The pipeline runs as its own task, so a handler that panics is an internal error of that one
+/// request, like the unknown exception of the TS `catch`, instead of the end of the connection.
 async fn handle(
     request: Request<Incoming>,
     context: Arc<ServerContext>,
     cancel: watch::Sender<bool>,
 ) -> Response<ResponseBody> {
-    respond(request, context, cancel).await
+    match tokio::spawn(respond(request, context, cancel)).await {
+        Ok(response) => response,
+        Err(_) => error_response(500, "internal"),
+    }
 }
 
 /// The pipeline of one request.
