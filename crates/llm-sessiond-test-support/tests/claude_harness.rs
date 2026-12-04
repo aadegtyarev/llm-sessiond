@@ -659,6 +659,13 @@ async fn claude_harness_a_missing_trusted_executable_is_unknown_not_readiness() 
             .unwrap(),
         PortOutcome::Unknown
     );
-    // The spawn failure is an observed exit, which proves the cleanup, not a readiness.
-    assert_eq!(port.stop("local").await.unwrap(), PortOutcome::Confirmed);
+    // No session was registered: nothing owns a child that could be stopped.
+    assert_eq!(port.stop("local").await.unwrap(), PortOutcome::Rejected);
+    // And the same start is unknown again, not the rejection of a duplicate id.
+    assert_eq!(
+        port.start("local".to_owned(), noop_emitter())
+            .await
+            .unwrap(),
+        PortOutcome::Unknown
+    );
 }

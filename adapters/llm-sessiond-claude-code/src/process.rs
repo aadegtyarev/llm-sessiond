@@ -75,7 +75,7 @@ pub fn launch_claude(config: &ClaudeLaunch) -> io::Result<ClaudeProcess> {
 pub struct ClaudeExit {
     /// The id tokio reported for the child; the target of the signal on unix.
     #[cfg(unix)]
-    pid: Option<u32>,
+    pid: u32,
     /// Set to `true` by the watcher, once.
     exited: watch::Sender<bool>,
     /// Windows has no pid-only terminate: the watcher, which owns the child, is asked to kill it.
@@ -86,7 +86,7 @@ impl ClaudeExit {
     fn track(mut child: Child) -> Arc<Self> {
         let exit = Arc::new(ClaudeExit {
             #[cfg(unix)]
-            pid: Some(child.id().expect("a spawned child has an id")),
+            pid: child.id().expect("a spawned child has an id"),
             exited: watch::channel(false).0,
             terminate: watch::channel(false).0,
         });
@@ -122,17 +122,6 @@ impl ClaudeExit {
             }
         });
         exit
-    }
-
-    /// A child that never started: the spawn failure is observed at once, like the `close` event
-    /// node emits after a failed spawn. It proves the cleanup, not a readiness.
-    pub fn spawn_failed() -> Arc<Self> {
-        Arc::new(ClaudeExit {
-            #[cfg(unix)]
-            pid: None,
-            exited: watch::channel(true).0,
-            terminate: watch::channel(false).0,
-        })
     }
 
     /// Whether the watcher observed the exit so far.
@@ -190,15 +179,10 @@ impl ClaudeExit {
     /// `child.kill('SIGTERM')`, for this child only.
     #[cfg(unix)]
     fn signal(&self) -> bool {
-        use libc::{SIGTERM, kill, pid_t};
-
-        let Some(pid) = self.pid else {
-            return false;
-        };
         // SAFETY: `kill` only reads its two integer arguments and queues SIGTERM for the given
         // process id; that id is the one tokio reported for the child this tracker owns, so no
         // other process is signalled. A failed send is reported as `false`, never as a success.
-        unsafe { kill(pid as pid_t, SIGTERM) == 0 }
+        unsafe { libc::kill(self.pid as libc::pid_t, libc::SIGTERM) == 0 }
     }
 
     /// `Child::kill()`: the watcher owns the child and calls `start_kill` on it.

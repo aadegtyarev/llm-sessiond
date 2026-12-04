@@ -1,6 +1,7 @@
 //! The Claude Code `HarnessPort`: `claude-harness.ts`.
 
 use std::collections::HashMap;
+use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
@@ -59,9 +60,12 @@ impl HarnessPort for ClaudeHarness {
             if sessions.contains_key(&session_id) {
                 return Ok(PortOutcome::Rejected);
             }
-            // A child that could not be spawned is an unknown outcome; the session is kept, like
-            // the `close` event node emits after a failed spawn.
-            let owned = ClaudeSession::launch(&self.launch, emit);
+            // A child that could not be spawned is an unknown outcome and owns nothing: no
+            // session is registered, as in the TS `catch` before `sessions.set`.
+            let owned = match ClaudeSession::launch(&self.launch, emit) {
+                Ok(owned) => owned,
+                Err(_) => return Ok(PortOutcome::Unknown),
+            };
             sessions.insert(session_id, Arc::clone(&owned));
             owned
         };
@@ -154,18 +158,14 @@ struct ClaudeSession {
 
 impl ClaudeSession {
     /// `session(emit)`: the child, its exit tracker, its display and its wire. A child that could
-    /// not be spawned is a session whose channel is already lost and whose exit is observed.
-    fn launch(config: &ClaudeLaunch, emit: HarnessEmitter) -> Arc<Self> {
-        let process = launch_claude(config);
-        let exit = match &process {
-            Ok(process) => Arc::clone(&process.exit),
-            Err(_) => ClaudeExit::spawn_failed(),
-        };
+    /// not be spawned has no session at all.
+    fn launch(config: &ClaudeLaunch, emit: HarnessEmitter) -> io::Result<Arc<Self>> {
+        let process = launch_claude(config)?;
         let session = Arc::new(ClaudeSession {
             emit,
             events: OnceLock::new(),
             wire: OnceLock::new(),
-            exit,
+            exit: Arc::clone(&process.exit),
             stopping: AtomicBool::new(false),
             ready: AtomicBool::new(false),
         });
@@ -174,54 +174,33 @@ impl ClaudeSession {
             move |event| session.publish(event)
         });
         let _ = session.events.set(events);
-        match process {
-            Ok(process) => {
-                let wire = create_claude_wire(
-                    Box::new(process.stdout) as Box<dyn AsyncRead + Unpin + Send>,
-                    Box::new(process.stdin) as Box<dyn AsyncWrite + Unpin + Send>,
-                    {
-                        let session = Arc::clone(&session);
-                        move |record| session.on_record(record)
-                    },
-                    {
-                        let session = Arc::clone(&session);
-                        move || session.display().clear()
-                    },
-                );
-                let _ = session.wire.set(Arc::clone(&wire));
-                tokio::spawn({
-                    let wire = Arc::clone(&wire);
-                    async move { wire.read_stdout().await }
-                });
-                tokio::spawn(drain_stderr(process.stderr, Arc::clone(&wire)));
-                // The TS wire fails on the child's `exit` and `close` events.
-                tokio::spawn({
-                    let (exit, wire) = (Arc::clone(&process.exit), Arc::clone(&wire));
-                    async move {
-                        exit.observed().await;
-                        wire.fail();
-                    }
-                });
-            }
-            Err(_) => {
-                let wire = create_claude_wire(
-                    Box::new(tokio::io::empty()) as Box<dyn AsyncRead + Unpin + Send>,
-                    Box::new(tokio::io::sink()) as Box<dyn AsyncWrite + Unpin + Send>,
-                    {
-                        let session = Arc::clone(&session);
-                        move |record| session.on_record(record)
-                    },
-                    {
-                        let session = Arc::clone(&session);
-                        move || session.display().clear()
-                    },
-                );
-                let _ = session.wire.set(Arc::clone(&wire));
-                // The spawn failure lost the channel at once.
+        let wire = create_claude_wire(
+            Box::new(process.stdout) as Box<dyn AsyncRead + Unpin + Send>,
+            Box::new(process.stdin) as Box<dyn AsyncWrite + Unpin + Send>,
+            {
+                let session = Arc::clone(&session);
+                move |record| session.on_record(record)
+            },
+            {
+                let session = Arc::clone(&session);
+                move || session.display().clear()
+            },
+        );
+        let _ = session.wire.set(Arc::clone(&wire));
+        tokio::spawn({
+            let wire = Arc::clone(&wire);
+            async move { wire.read_stdout().await }
+        });
+        tokio::spawn(drain_stderr(process.stderr, Arc::clone(&wire)));
+        // The TS wire fails on the child's `exit` and `close` events.
+        tokio::spawn({
+            let (exit, wire) = (Arc::clone(&process.exit), Arc::clone(&wire));
+            async move {
+                exit.observed().await;
                 wire.fail();
             }
-        }
-        session
+        });
+        Ok(session)
     }
 
     fn wire(&self) -> &Arc<SessionWire> {
