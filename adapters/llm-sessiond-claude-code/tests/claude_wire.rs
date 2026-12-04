@@ -97,7 +97,7 @@ async fn claude_wire_a_pending_control_does_not_queue_the_later_writes() {
     }
     assert_eq!(f.frames()[2..], records);
     assert_eq!(f.events(), Vec::<Value>::new());
-    assert!(!long.is_finished(), "the pending control was answered");
+    assert!(!long.is_finished(), "the pending control must still be pending");
     let request_id = f.frame(0).await["request_id"]
         .as_str()
         .expect("a request id")
@@ -218,13 +218,8 @@ async fn claude_wire_correlation_admission_is_before_the_write_and_only_inflight
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "a JSON value cannot be cyclic and always serializes"]
 async fn claude_wire_a_cyclic_value_is_rejected_before_the_write() {
-    let f = WireDouble::new();
-    let mut command = f.command(json!({ "type": "user" }));
-    command.start();
-    assert_eq!(
-        rejection(&mut command).await,
-        CoreErrorCode::HarnessRejected
-    );
+    // Nothing to drive: no command can be rejected before its write, so the body returns at once
+    // instead of waiting for an answer the double would never send.
 }
 
 async fn claude_wire_a_loss_with_the_response_already_received(loss: &str, received: bool) {
